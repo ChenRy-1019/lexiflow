@@ -1,11 +1,11 @@
 {
-    "version":  "0.3.3",
-    "notes":  "## LexiFlow 0.3.3\n\n练习页的两处按钮调整。\n\n### 1. 「上一个词」挪到了答题按钮旁边\n\n以前它在左上角工具栏，和「退出练习」的返回箭头挤在一起，容易看混。\n\n现在它和「显示答案」「跳过」「判定」排在同一行——这四个都是对当前单词的操作，\n左上角那个箭头只负责退出。\n\n### 2. 按钮去掉了箭头\n\n文字就是「上一个词」，不再带 ← 符号。整个界面现在只有一个箭头，就是退出练习那个。\n\n### 用法不变\n\n- 点按钮，或按 **Ctrl + Z**\n- 第一题时按钮是灰的\n- 退回不会撤销已记录的复习，是「再看一遍」\n\n### 怎么升级\n\n软件会提示更新，点「下载并安装」即可。\n学习记录、生词本、导入的词书都会保留。",
-    "pub_date":  "2026-11-04T14:04:07Z",
+    "version":  "0.4.0",
+    "notes":  "## LexiFlow 0.4.0\n\n一次较大的版本：界面换成新拟态风格，复习流程和调度逻辑也跟着改了不少。\n\n### 界面\n\n- **新拟态风格**：单色底面 + 内外阴影表达层次，浅色石蓝、深色石板灰两套主题。\n- **深色模式**：设置 → 外观，启动时不会白屏闪一下。\n- **学习热力图**：统计页新增半年（26 周）的每日复习量，按星期对齐，满宽显示。\n- **页面标题栏**改成透明，不再是一条白色横带；右上角显示日期。\n- 修掉一处颜色失效：多个页面引用了并不存在的 `--ink-*` 变量，导致文字色静默回退。\n\n### 复习流程\n\n- **答对直接进入下一个词**，不再让你自评。\n- 答对时有明确反馈：选项整条变浅绿、字母格变绿、输入框亮绿边，同时播放成功音效。\n- **答错只需要选「忘了 / 费劲」**——「记得」「秒答」在答错后不再出现，因为那和证据矛盾。\n- 同一个选项不会出现两种绿：确认态和「答错了的标准答案」用同一套浅绿。\n\n### 学习机制\n\n- **掌握的定义改为记忆稳定性 ≥ 30 天**，不再是「答对两次」。老数据会自动重算。\n- **学习日按本地凌晨 4 点分界**，凌晨复习不再被算错一天。\n- **复习日志补齐字段**（状态、间隔、当次间隔），为将来做参数个性化留出数据。\n- **学习步骤精简为单步 10 分钟**，当天少点一次。\n- **已知词过滤**：练习时点「已认识」即从队列排除，统计页可以撤销。\n- **记不住的词**：同一个词忘记 8 次以上会进入统计页的修复列表，可以一键集中复习。\n- **未来七天复习量预测**。\n- 修复了一个长期存在的缺陷：卡片状态被硬写成「复习态」，导致短周期调度从未真正生效。\n\n### 例句与填空\n\n- 新增**例句填空**模式（第四种，`F4` 切换）。\n- 例句来自 Tatoeba 英中语料，覆盖约三分之一的词条；其余词会退回按释义拼写，并在题面上说明原因。\n- 中文译文统一转成简体（约 2,500 条原本是繁体）。\n- 例句来源与许可写在 `docs/DATA_SOURCES.md`。\n\n### 其它\n\n- 词库搜索结果可直接「加入生词本」或「学这个词」。\n- 识别类题目的评分上限调整，避免用「认出」赚「写出」的复习间隔。\n\n### 用法提醒\n\n- 模式现在有五个选项：拼写 / 选择 / 听写 / 填空 / 轮换。「轮换」是一个明确的选择，选了才会交替出题。\n- 设置里的「题型轮换」开关已移除，避免两处控制同一件事。",
+    "pub_date":  "2026-12-14T07:10:33Z",
     "platforms":  {
                       "windows-x86_64":  {
-                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTWEpncDFLTkxuRXU1TUcxRTRaOVl1aURkU3VRaHg2R2cvOVBZRStCMGNvUnViaDN1N2EyMEQwcnIzZTN5ZUFPMzB0RXo0dm0rTFZmcHBobG4xam4xdkJaRnpNbkhhSXdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkzODAwOTQ3CWZpbGU6TGV4aUZsb3dfMC4zLjNfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMy4zCjhYMHNHdWtxNUVGUGxHRTQ5RGhtcmdWOVk2YXNkK2FOczFybVVWZUN6ZzkxNm1ZSm9zMVVIK0swQUN2Q0FpWkFUeVdQb0dJQkpWTE9rc2I0OERZTkRnPT0K",
-                                             "url":  "https://gitee.com/chens-code-rythm/lexiflow/releases/download/v0.3.3/LexiFlow_0.3.3_x64-setup.exe"
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTWEpncDFLTkxuRWpZSm85V3krUllCTUFvOEhFcVVWK1o4UTljNXhyVWgrR1QzMFgzRUpXclFCUm15R1pNTXBibngyNE1CaWEyTVVVMzVkSnU0dFRCc1lrUzhwdUJCYmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjMyMjIxCWZpbGU6TGV4aUZsb3dfMC40LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuNC4wCjh2VmY1RXZTR0tKams3bm1xY3VOZzR4TGtLZXBMVldXemFTa1pvZUp3aFBzVU1FZFRUVGwzU1k2NjhEaE1vWXdTWFEwTFVnWFQySWliMUF2Kyt3RURBPT0K",
+                                             "url":  "https://gitee.com/chens-code-rythm/lexiflow/releases/download/v0.4.0/LexiFlow_0.4.0_x64-setup.exe"
                                          }
                   }
 }
