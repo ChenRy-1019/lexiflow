@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="LexiFlow">
+  <title>LexiFlow</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#4a80b8" />
+      <stop offset="1" stop-color="#2c5182" />
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0.15" y2="1">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="1" stop-color="#e6edf7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle, matching the soft corners of the interface. -->
+  <rect width="1024" height="1024" rx="232" fill="url(#bg)" />
+  <rect
+    x="5"
+    y="5"
+    width="1014"
+    height="1014"
+    rx="227"
+    fill="none"
+    stroke="rgba(255, 255, 255, 0.16)"
+    stroke-width="10"
+  />
+
+  <!-- An L whose foot lifts into a stroke of flow: the letter carries the
+       name, the sweep carries the idea. One gesture, no thin details, so it
+       survives being 16 px in the taskbar. -->
+  <path
+    d="M 306 246 L 306 736 Q 306 762 332 762 L 596 762 Q 716 762 790 636"
+    fill="none"
+    stroke="url(#ink)"
+    stroke-width="92"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

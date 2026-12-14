@@ -3694,3 +3694,14 @@ select.input:focus,
   background: var(--blue-soft);
   color: var(--blue);
 }
+
+/* The brand tile is now the app's own mark rather than a character set in a
+   coloured box: one shape to recognise in the taskbar and in the sidebar. */
+.sidebar__logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: block;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-raised-sm);
+}

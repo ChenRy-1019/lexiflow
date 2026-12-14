@@ -14,6 +14,7 @@ import {
 } from "./lib/api";
 import { autoCheckEnabled, checkForUpdate, type UpdateStatus } from "./lib/updater";
 import { DEFAULT_DAILY_GOAL, goalProgress, loadDailyGoal } from "./lib/goal";
+import logoMark from "./assets/logo.svg";
 import { applyTheme, isTheme } from "./lib/theme";
 import type { DashboardStats, Entry, StudyMode, StudyScope } from "./lib/types";
 import TitleBar from "./components/TitleBar";
@@ -384,10 +385,12 @@ export default function App() {
       {!immersive && (
         <aside className="sidebar">
           <div className="sidebar__brand">
-            <div className="sidebar__mark">词</div>
+            {/* The same mark as the window icon, so the app is recognisable in
+                the taskbar and in its own chrome. */}
+            <img className="sidebar__logo" src={logoMark} alt="" />
             <div>
               <div className="sidebar__title">LexiFlow</div>
-              <div className="sidebar__subtitle">Vocabulary</div>
+              <div className="sidebar__subtitle">词汇流</div>
             </div>
           </div>
 
