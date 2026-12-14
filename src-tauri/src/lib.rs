@@ -42,9 +42,11 @@ use error::{AppError, AppResult};
 use lexicon::{Entry, SharedLexicon, Wordbook};
 use util::now_ms;
 
-/// The MASTERY_THRESHOLD constant lives in `src/lib/fsrs.ts`; keep the two
-/// in sync so the backend's aggregate counts match the frontend's.
-pub const MASTERY_THRESHOLD: i64 = 2;
+/// The stability, in days, at which a word counts as mastered.
+///
+/// `MASTERY_STABILITY_DAYS` in `src/lib/fsrs.ts` is the same number; keep the
+/// two in sync so the backend's aggregate counts match the frontend's.
+pub const MASTERY_STABILITY_DAYS: f64 = 30.0;
 
 /// Application state, owned by Tauri.
 pub struct AppState {
@@ -283,6 +285,27 @@ fn dashboard_stats(
     let all_logs = db.logs_since(0)?;
     let best_streak = session::longest_streak(&all_logs, local_offset_minutes);
 
+    let forecast = session::forecast(&cards, now, offset_ms, 7);
+    // Half a year of activity. Thirteen weeks left the cells very wide on a
+    // desktop window, and a longer window is more useful anyway.
+    let heatmap = session::heatmap(&all_logs, now, offset_ms, 182);
+    let known = db.known_count()?;
+
+    // Only a handful are shown: the list exists to be worked through, not
+    // browsed, and resolving every word would cost a lookup per card.
+    let leeches = session::leeches(&cards, session::LEECH_THRESHOLD, 12)
+        .into_iter()
+        .filter_map(|(entry_id, lapses)| {
+            let entry = resolve_one(&db, &state.lexicon, &entry_id)?;
+            Some(db::LeechWord {
+                entry_id,
+                word: entry.word.clone(),
+                meaning: entry.meaning.clone(),
+                lapses,
+            })
+        })
+        .collect();
+
     Ok(DashboardStats {
         today_new,
         due_count,
@@ -294,6 +317,10 @@ fn dashboard_stats(
         week_reviews,
         week_accuracy,
         best_streak,
+        forecast,
+        heatmap,
+        known,
+        leeches,
     })
 }
 
@@ -683,6 +710,16 @@ fn build_session(
         // whatever happens to be due.
         session::build_all(&ids, &cards, request.limit)
     } else {
+        // A word the learner has said they already know is not worth a slot.
+        // The exclusion is skipped for an explicit pool (the notebook), because
+        // asking to practise a word is a stronger signal than having marked it
+        // known earlier.
+        let ids = if request.entry_ids.is_empty() {
+            let known = db.known_ids()?;
+            session::excluding_known(&ids, &known)
+        } else {
+            ids
+        };
         session::build_session(&ids, &cards, scope, request.limit, now)
     };
 
@@ -864,6 +901,32 @@ fn add_to_notebook(state: State<'_, AppState>, entry_id: String) -> AppResult<()
 fn remove_from_notebook(state: State<'_, AppState>, entry_id: String) -> AppResult<()> {
     let db = state.db.lock().map_err(|_| AppError::Other("database is poisoned".into()))?;
     db.remove_from_notebook(&entry_id)
+}
+
+/// Mark a word as already known, or take the mark back.
+///
+/// Marking is what keeps a familiar word out of the new-word queue; it stays
+/// reversible because a learner who marks too freely needs a way out.
+#[tauri::command]
+fn mark_known(state: State<'_, AppState>, entry_id: String, known: bool) -> AppResult<()> {
+    let db = state.db.lock().map_err(|_| AppError::Other("database is poisoned".into()))?;
+    if known {
+        db.mark_known(&entry_id, util::now_ms())
+    } else {
+        db.unmark_known(&entry_id)
+    }
+}
+
+/// The words currently marked as known, newest first, so they can be reviewed
+/// and taken back.
+#[tauri::command]
+fn list_known(state: State<'_, AppState>, limit: usize) -> AppResult<Vec<Entry>> {
+    let db = state.db.lock().map_err(|_| AppError::Other("database is poisoned".into()))?;
+    let ids = db.known_ids_newest(limit)?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| resolve_one(&db, &state.lexicon, &id))
+        .collect())
 }
 
 /// List the notebook.
@@ -1090,6 +1153,8 @@ pub fn run() {
             record_review,
             add_to_notebook,
             remove_from_notebook,
+            mark_known,
+            list_known,
             list_notebook,
             all_cards,
             export_backup,

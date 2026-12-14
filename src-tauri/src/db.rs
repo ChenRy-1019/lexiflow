@@ -42,6 +42,17 @@ pub struct ReviewLog {
     pub rating: i64,
     pub duration_ms: i64,
     pub mode: String,
+    /// FSRS state of the card *before* this review: 0 new, 1 learning,
+    /// 2 review, 3 relearning. Failing a card you had learnt and failing one
+    /// you had just met are different events, and only this distinguishes them.
+    #[serde(default)]
+    pub state: i64,
+    /// Whole days since the previous review, as FSRS measured them.
+    #[serde(default)]
+    pub elapsed_days: i64,
+    /// The interval FSRS had scheduled before this review.
+    #[serde(default)]
+    pub scheduled_days: i64,
 }
 
 /// A word the learner explicitly saved to the notebook.
@@ -71,6 +82,31 @@ pub struct DashboardStats {
     pub week_accuracy: i64,
     /// The longest run of consecutive study days on record.
     pub best_streak: i64,
+    /// Cards due on each of the next seven study days, today first.
+    pub forecast: Vec<i64>,
+    /// Reviews on each of the last 91 study days, oldest first.
+    pub heatmap: Vec<i64>,
+    /// Words the learner marked as already known.
+    pub known: i64,
+    /// Words that keep being forgotten, worst first.
+    pub leeches: Vec<LeechWord>,
+}
+
+/// A word the learner keeps failing.
+///
+/// The point of listing these separately is that more reviews are not what they
+/// need — the card itself is the problem, whether because the meaning is too
+/// broad, the word looks like another one, or it was never properly learnt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeechWord {
+    pub entry_id: String,
+    /// The word itself, resolved from whichever book holds it.
+    pub word: String,
+    /// A short gloss, so the list is readable without opening each word.
+    pub meaning: String,
+    /// How many times it has been forgotten.
+    pub lapses: i64,
 }
 
 /// Handle to the learner's local database.
@@ -121,7 +157,10 @@ impl Db {
                 at         INTEGER NOT NULL,
                 rating     INTEGER NOT NULL,
                 duration_ms INTEGER NOT NULL DEFAULT 0,
-                mode       TEXT NOT NULL DEFAULT 'spelling'
+                mode       TEXT NOT NULL DEFAULT 'spelling',
+                state      INTEGER NOT NULL DEFAULT 0,
+                elapsed_days INTEGER NOT NULL DEFAULT 0,
+                scheduled_days INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE INDEX IF NOT EXISTS idx_logs_at ON review_logs(at);
@@ -131,6 +170,14 @@ impl Db {
                 entry_id   TEXT PRIMARY KEY,
                 added_at   INTEGER NOT NULL,
                 wrong_count INTEGER NOT NULL DEFAULT 0
+            );
+
+            -- Words the learner says they already know. They are skipped when a
+            -- session is built, but nothing else about them is removed, so the
+            -- mark can be taken back without losing anything.
+            CREATE TABLE IF NOT EXISTS known_words (
+                entry_id  TEXT PRIMARY KEY,
+                marked_at INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS settings (
@@ -171,6 +218,65 @@ impl Db {
             );
             "#,
         )?;
+
+        // `CREATE TABLE IF NOT EXISTS` leaves an existing table untouched, so a
+        // database written by an older build keeps the old column set. These
+        // three columns feed the FSRS optimiser, and the rows they would
+        // describe cannot be reconstructed afterwards — hence adding them on
+        // open rather than waiting for the optimiser to ship.
+        self.ensure_column("review_logs", "state", "INTEGER NOT NULL DEFAULT 0")?;
+        self.ensure_column("review_logs", "elapsed_days", "INTEGER NOT NULL DEFAULT 0")?;
+        self.ensure_column("review_logs", "scheduled_days", "INTEGER NOT NULL DEFAULT 0")?;
+
+        // Mastery used to mean "answered correctly twice", and that flag is
+        // stored. Without this pass an old database would keep advertising
+        // words as mastered until each one happened to be reviewed again.
+        self.sync_mastery()?;
+        Ok(())
+    }
+
+    /// Re-derive the mastered flag from the stability stored in each card.
+    fn sync_mastery(&self) -> AppResult<()> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT entry_id, card, mastered FROM cards WHERE card IS NOT NULL")?;
+        let rows: Vec<(String, String, bool)> = stmt
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? != 0))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        let tx = self.conn.unchecked_transaction()?;
+        for (entry_id, json, current) in rows {
+            let stability = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|value| value.get("stability").and_then(|v| v.as_f64()))
+                .unwrap_or(0.0);
+            let mastered = stability >= crate::MASTERY_STABILITY_DAYS;
+            // Only write the rows that actually disagree, so opening the
+            // database stays cheap once it has settled.
+            if mastered != current {
+                tx.execute(
+                    "UPDATE cards SET mastered = ?1 WHERE entry_id = ?2",
+                    params![mastered as i64, entry_id],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Add `column` to `table` when the database predates it.
+    fn ensure_column(&self, table: &str, column: &str, decl: &str) -> AppResult<()> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !names.iter().any(|name| name == column) {
+            self.conn
+                .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))?;
+        }
         Ok(())
     }
 
@@ -262,9 +368,19 @@ impl Db {
     /// Append a review to the log.
     pub fn add_log(&self, log: &ReviewLog) -> AppResult<()> {
         self.conn.execute(
-            "INSERT INTO review_logs (entry_id, at, rating, duration_ms, mode)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![log.entry_id, log.at, log.rating, log.duration_ms, log.mode],
+            "INSERT INTO review_logs
+                 (entry_id, at, rating, duration_ms, mode, state, elapsed_days, scheduled_days)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                log.entry_id,
+                log.at,
+                log.rating,
+                log.duration_ms,
+                log.mode,
+                log.state,
+                log.elapsed_days,
+                log.scheduled_days
+            ],
         )?;
         Ok(())
     }
@@ -272,7 +388,7 @@ impl Db {
     /// Fetch review logs newer than `since`, used to build the weekly chart.
     pub fn logs_since(&self, since: i64) -> AppResult<Vec<ReviewLog>> {
         let mut stmt = self.conn.prepare(
-            "SELECT entry_id, at, rating, duration_ms, mode
+            "SELECT entry_id, at, rating, duration_ms, mode, state, elapsed_days, scheduled_days
              FROM review_logs WHERE at >= ?1 ORDER BY at ASC",
         )?;
         let rows = stmt.query_map(params![since], |row| {
@@ -282,6 +398,9 @@ impl Db {
                 rating: row.get(2)?,
                 duration_ms: row.get(3)?,
                 mode: row.get(4)?,
+                state: row.get(5)?,
+                elapsed_days: row.get(6)?,
+                scheduled_days: row.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -301,6 +420,46 @@ impl Db {
     pub fn remove_from_notebook(&self, entry_id: &str) -> AppResult<()> {
         self.conn.execute("DELETE FROM notebook WHERE entry_id = ?1", params![entry_id])?;
         Ok(())
+    }
+
+    /// Record that the learner already knows a word.
+    pub fn mark_known(&self, entry_id: &str, at: i64) -> AppResult<()> {
+        self.conn.execute(
+            "INSERT INTO known_words (entry_id, marked_at) VALUES (?1, ?2)
+             ON CONFLICT(entry_id) DO NOTHING",
+            params![entry_id, at],
+        )?;
+        Ok(())
+    }
+
+    /// Take the mark back, so the word can be studied again.
+    pub fn unmark_known(&self, entry_id: &str) -> AppResult<()> {
+        self.conn
+            .execute("DELETE FROM known_words WHERE entry_id = ?1", params![entry_id])?;
+        Ok(())
+    }
+
+    /// Every word currently marked as known.
+    pub fn known_ids(&self) -> AppResult<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare("SELECT entry_id FROM known_words")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<std::collections::HashSet<_>, _>>()?)
+    }
+
+    /// How many words are marked as known.
+    pub fn known_count(&self) -> AppResult<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM known_words", [], |row| row.get(0))?)
+    }
+
+    /// The most recently marked words, for the management list.
+    pub fn known_ids_newest(&self, limit: usize) -> AppResult<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT entry_id FROM known_words ORDER BY marked_at DESC, entry_id ASC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Bump the wrong-answer counter for a notebook entry.
@@ -404,6 +563,9 @@ impl Db {
         self.conn.execute("DELETE FROM cards", [])?;
         self.conn.execute("DELETE FROM review_logs", [])?;
         self.conn.execute("DELETE FROM study_sessions", [])?;
+        // Known-word marks describe how far along the learner is, so a reset
+        // that kept them would silently hide words from the next run-through.
+        self.conn.execute("DELETE FROM known_words", [])?;
         Ok(())
     }
 

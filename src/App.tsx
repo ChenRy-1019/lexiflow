@@ -2,10 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { fetchBooks, fetchStats, isTauri, loadSession, type BookWithStats } from "./lib/api";
+import {
+  fetchBooks,
+  fetchKnownWords,
+  fetchSetting,
+  fetchStats,
+  isTauri,
+  loadSession,
+  markKnown,
+  type BookWithStats,
+} from "./lib/api";
 import { autoCheckEnabled, checkForUpdate, type UpdateStatus } from "./lib/updater";
 import { DEFAULT_DAILY_GOAL, goalProgress, loadDailyGoal } from "./lib/goal";
-import type { DashboardStats, StudyMode, StudyScope } from "./lib/types";
+import { applyTheme, isTheme } from "./lib/theme";
+import type { DashboardStats, Entry, StudyMode, StudyScope } from "./lib/types";
 import TitleBar from "./components/TitleBar";
 import StartDialog, { type StartChoice } from "./components/StartDialog";
 import HomePage from "./pages/HomePage";
@@ -51,6 +61,8 @@ export default function App() {
   const [immersive, setImmersive] = useState(false);
   const [stats, setStats] = useState<DashboardStats>(EMPTY_STATS);
   const [books, setBooks] = useState<BookWithStats[]>([]);
+  /** A short list of known words, so the mark can be taken back. */
+  const [knownWords, setKnownWords] = useState<Entry[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   /** The learner's daily goal, shown by the home page and the ring. */
   const [dailyGoal, setDailyGoal] = useState(DEFAULT_DAILY_GOAL);
@@ -58,17 +70,31 @@ export default function App() {
   const [startOptions, setStartOptions] = useState<{
     bookId: string;
     mode: StudyMode;
+    /** Whether the session cycles through the modes. */
+    rotate: boolean;
     scope: StudyScope;
     limit: number;
     /** An explicit pool, used when the session comes from the notebook. */
     entryIds?: string[];
     /** Study every id in the pool, ignoring the review schedule. */
     forceAll?: boolean;
-  }>({ bookId: "", mode: "spelling", scope: "mix", limit: 20 });
+  }>({ bookId: "", mode: "spelling", rotate: false, scope: "mix", limit: 20 });
   /** Whether the start dialog is open. */
   const [startDialogOpen, setStartDialogOpen] = useState(false);
   /** How many words remain in the unfinished session, if there is one. */
   const [pendingRemaining, setPendingRemaining] = useState(0);
+
+  /**
+   * Today's date, shown where the due-count chip used to be.
+   *
+   * Computed once per mount: the window is not expected to stay open across
+   * midnight, and a ticking clock in the chrome would be noise.
+   */
+  const todayLabel = useMemo(() => {
+    const now = new Date();
+    const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][now.getDay()];
+    return `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekday}`;
+  }, []);
   /** Whether the practice page should resume the saved session. */
   const [resumeSession, setResumeSession] = useState(false);
   /** The update check result, shown in a dialog when present. */
@@ -77,14 +103,16 @@ export default function App() {
 
   /** Refresh the counters shown in the sidebar and on the home page. */
   const refresh = useCallback(async () => {
-    const [nextStats, nextBooks, saved, goal] = await Promise.all([
+    const [nextStats, nextBooks, saved, goal, known] = await Promise.all([
       fetchStats(),
       fetchBooks(),
       loadSession(),
       loadDailyGoal(),
+      fetchKnownWords(24),
     ]);
     setStats(nextStats);
     setBooks(nextBooks);
+    setKnownWords(known);
     setPendingRemaining(saved ? Math.max(0, saved.ids.length - saved.answered) : 0);
     setDailyGoal(goal);
   }, []);
@@ -92,6 +120,20 @@ export default function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  /**
+   * Apply the saved theme once the backend answers.
+   *
+   * The boot script in `index.html` has already applied whatever was last
+   * written to local storage, which is what avoids a flash of light theme. This
+   * pass is for the case where storage was cleared or the app was installed
+   * over a database that already carried a preference.
+   */
+  useEffect(() => {
+    void fetchSetting("theme").then((value) => {
+      if (isTheme(value)) applyTheme(value);
+    });
+  }, []);
 
   /**
    * Keyboard shortcuts.
@@ -209,6 +251,7 @@ export default function App() {
     setStartOptions({
       bookId: "",
       mode: startOptions.mode,
+      rotate: startOptions.rotate,
       scope: "review",
       limit: due,
     });
@@ -216,7 +259,7 @@ export default function App() {
     setStartDialogOpen(false);
     setImmersive(true);
     setPage("practice");
-  }, [stats.dueCount, startOptions.mode]);
+  }, [stats.dueCount, startOptions.mode, startOptions.rotate]);
 
   /**
    * Study the words in the notebook.
@@ -232,6 +275,7 @@ export default function App() {
       setStartOptions({
         bookId: "",
         mode: startOptions.mode,
+        rotate: startOptions.rotate,
         // `mix` is the closest named scope; the backend ignores it because the
         // id list is explicit and every word in it is wanted.
         scope: "mix",
@@ -244,7 +288,7 @@ export default function App() {
       setImmersive(true);
       setPage("practice");
     },
-    [startOptions.mode],
+    [startOptions.mode, startOptions.rotate],
   );
 
   const content = useMemo(() => {
@@ -254,8 +298,15 @@ export default function App() {
           <HomePage
             stats={stats}
             books={books}
-            onStart={(mode, scope) => {
-              setStartOptions((prev) => ({ ...prev, mode, scope }));
+            onStart={(method, scope) => {
+              setStartOptions((prev) => ({
+                ...prev,
+                // 轮换 keeps whatever question type was last used as the
+                // starting point of the cycle.
+                mode: method === "rotate" ? prev.mode : method,
+                rotate: method === "rotate",
+                scope,
+              }));
               setResumeSession(false);
               setStartDialogOpen(true);
             }}
@@ -266,6 +317,7 @@ export default function App() {
             }}
             pendingRemaining={pendingRemaining}
             dailyGoal={dailyGoal}
+            onReview={startReview}
 />
         );
       case "library":
@@ -273,6 +325,7 @@ export default function App() {
         <LibraryPage
           books={books}
           onStart={(bookId) => openStartDialog(bookId ?? undefined)}
+          onStudyWord={(entryId) => startNotebook([entryId])}
           onRefresh={refresh}
           notify={notify}
         />
@@ -283,6 +336,7 @@ export default function App() {
             books={books}
             initialBookId={startOptions.bookId}
             initialMode={startOptions.mode}
+            initialRotate={startOptions.rotate}
             initialScope={startOptions.scope}
             initialLimit={startOptions.limit}
         initialEntryIds={startOptions.entryIds}
@@ -296,7 +350,19 @@ export default function App() {
       case "notebook":
         return <NotebookPage onStart={startNotebook} onRefresh={refresh} />;
       case "stats":
-        return <StatsPage stats={stats} books={books} />;
+        return (
+        <StatsPage
+          stats={stats}
+          books={books}
+          onStartWords={startNotebook}
+          knownWords={knownWords}
+          onForgetKnown={async (entryId) => {
+            await markKnown(entryId, false);
+            await refresh();
+            notify("这个词会重新进入学习队列");
+          }}
+        />
+      );
       case "settings":
         return (
           <SettingsPage
@@ -428,16 +494,10 @@ export default function App() {
               <h1 className="topbar__title">{heading.title}</h1>
             </div>
             <div className="topbar__spacer" />
-            {stats.dueCount > 0 && page !== "practice" && (
-              <button
-                type="button"
-                className="chip chip--warning"
-                onClick={startReview}
-                title="直接复习到期的单词"
-              >
-                待复习 {stats.dueCount}
-              </button>
-            )}
+            {/* The due count belongs in the plan card, where it is one click
+                away from the review it describes. Up here it was a chip with
+                no context, so this spot carries the date instead. */}
+            <span className="topbar__date">{todayLabel}</span>
           </header>
         )}
 
@@ -449,7 +509,7 @@ export default function App() {
       {startDialogOpen && (
         <StartDialog
           books={books}
-          defaultMode={startOptions.mode}
+          defaultMethod={startOptions.rotate ? "rotate" : startOptions.mode}
           defaultScope={startOptions.scope}
           onCancel={() => setStartDialogOpen(false)}
           onStart={startSession}

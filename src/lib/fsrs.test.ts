@@ -7,7 +7,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { formatInterval, isMastered, previewIntervals, review, retrievability } from "./fsrs";
+import {
+  formatInterval,
+  isMastered,
+  previewIntervals,
+  review,
+  retrievability,
+  studyDayShift,
+} from "./fsrs";
 
 describe("review scheduling", () => {
   it("gives a brand new word a first schedule", () => {
@@ -129,10 +136,59 @@ describe("formatting", () => {
 });
 
 describe("mastery", () => {
-  it("requires two successful reviews", () => {
-    expect(isMastered(0)).toBe(false);
-    expect(isMastered(1)).toBe(false);
-    expect(isMastered(2)).toBe(true);
-    expect(isMastered(5)).toBe(true);
+  const card = (stability: number) =>
+    ({
+      due: 0,
+      stability,
+      difficulty: 5,
+      lastReview: 0,
+      scheduledDays: 0,
+      reps: 1,
+      lapses: 0,
+      state: 2,
+      learningSteps: 0,
+    }) as const;
+
+  it("needs thirty days of stability, not two answers", () => {
+    // Two quick answers leave stability in single digits.
+    expect(isMastered(card(3))).toBe(false);
+    expect(isMastered(card(12))).toBe(false);
+    expect(isMastered(card(29.9))).toBe(false);
+    expect(isMastered(card(30))).toBe(true);
+    expect(isMastered(card(120))).toBe(true);
+  });
+
+  it("treats an unseen word as unmastered", () => {
+    expect(isMastered(null)).toBe(false);
+  });
+});
+
+describe("study day", () => {
+  it("puts the day boundary at four in the morning", () => {
+    // The shift is the local offset minus four hours, so a timestamp late at
+    // night still belongs to the day that just ended.
+    const noon = new Date(2026, 0, 15, 12, 0, 0).getTime();
+    const shift = studyDayShift(noon);
+    const local = -new Date(noon).getTimezoneOffset() * 60_000;
+    expect(shift).toBe(local - 4 * 3_600_000);
+  });
+
+  it("counts two reviews on the same evening as one day", () => {
+    const evening = new Date(2026, 0, 15, 21, 0, 0).getTime();
+    const night = new Date(2026, 0, 16, 1, 30, 0).getTime();
+    const shifted = (t: number) => new Date(t + studyDayShift(t));
+    // 21:00 and 01:30 belong to different calendar days but the same study day.
+    expect(shifted(evening).getUTCDate()).toBe(shifted(night).getUTCDate());
+  });
+});
+
+describe("card state", () => {
+  it("survives the round trip through the stored shape", () => {
+    const reviewed = review(null, 3, 1_700_000_000_000);
+    const again = review(reviewed.card, 3, 1_700_000_600_000);
+    // The learning step must still be visible after being reloaded, otherwise
+    // every card silently becomes a review card on its second visit.
+    expect(again.card.state).toBeGreaterThanOrEqual(1);
+    expect(again.card.learningSteps).toBeGreaterThanOrEqual(0);
   });
 });

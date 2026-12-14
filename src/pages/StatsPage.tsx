@@ -2,11 +2,16 @@ import { useMemo } from "react";
 
 import type { BookWithStats } from "../lib/api";
 import { weekDayLabels } from "../lib/week";
-import type { DashboardStats } from "../lib/types";
+import type { DashboardStats, Entry } from "../lib/types";
 
 interface StatsPageProps {
   stats: DashboardStats;
   books: BookWithStats[];
+  /** Start a session over an explicit pool, used by the repair list. */
+  onStartWords?: (entryIds: string[]) => void;
+  /** Recently marked known words, so the mark can be taken back. */
+  knownWords?: Entry[];
+  onForgetKnown?: (entryId: string) => void | Promise<void>;
 }
 
 /**
@@ -58,11 +63,59 @@ function Figure({
  * attention. Every card carries a figure plus a small explanation, so a card is
  * never a number floating in white space.
  */
-export default function StatsPage({ stats, books }: StatsPageProps) {
+export default function StatsPage({
+  stats,
+  books,
+  onStartWords,
+  knownWords = [],
+  onForgetKnown,
+}: StatsPageProps) {
   const week = stats.weekly.length === 7 ? stats.weekly : [0, 0, 0, 0, 0, 0, 0];
   const weekMax = Math.max(1, ...week);
   const weekTotal = week.reduce((sum, value) => sum + value, 0);
   const weekDays = useMemo(() => weekDayLabels(), []);
+
+  // The forecast answers the question a learner actually asks: how much work is
+  // waiting this week. An empty array means an older backend, not zero work.
+  const forecast = stats.forecast ?? [];
+  const forecastTotal = forecast.reduce((sum, value) => sum + value, 0);
+  const forecastMax = Math.max(1, ...forecast);
+  const leeches = stats.leeches ?? [];
+
+  /**
+   * The activity grid, with the blank cells that align it to weekdays.
+   *
+   * The backend returns one value per study day, oldest first. Padding by the
+   * weekday of the first day is what makes each row a weekday instead of an
+   * arbitrary stripe.
+   */
+  const heat = stats.heatmap ?? [];
+  const heatPad = useMemo(() => {
+    if (heat.length === 0) return 0;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (heat.length - 1));
+    return start.getDay();
+  }, [heat.length]);
+  /**
+   * How many blank cells the grid needs at the end.
+   *
+   * Without them the last column is short, and with the first column also
+   * short the grid reads as two ragged edges. Filling both ends keeps every
+   * row the same height, which is what makes the block look deliberate.
+   */
+  const heatTail = useMemo(() => {
+    if (heat.length === 0) return 0;
+    const filled = heatPad + heat.length;
+    return (7 - (filled % 7)) % 7;
+  }, [heatPad, heat.length]);
+  const heatMax = Math.max(1, ...heat);
+  const heatTotal = heat.reduce((sum, value) => sum + value, 0);
+  /** Five steps from "nothing" to "busiest day", which is what a grid needs. */
+  const heatLevel = (count: number): number => {
+    if (count <= 0) return 0;
+    return Math.min(4, 1 + Math.floor((count / heatMax) * 3.999));
+  };
 
   const hours = Math.floor(stats.studySeconds / 3600);
   const minutes = Math.floor((stats.studySeconds % 3600) / 60);
@@ -205,6 +258,169 @@ export default function StatsPage({ stats, books }: StatsPageProps) {
               </figure>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* --- activity grid ------------------------------------------ */}
+      <section className="card">
+        <div className="card__body">
+          <div className="stats__card-head">
+            <div>
+              <h2 className="section-title">学习热力图</h2>
+              <p className="section-subtitle">最近 26 周每天复习了多少次</p>
+            </div>
+            <span className="stats__badge">共 {heatTotal} 次</span>
+          </div>
+
+          {heat.length === 0 ? (
+            <p className="stats__empty">还没有足够的学习记录。</p>
+          ) : (
+            <div className="heatmap-wrap">
+              <div className="heatmap">
+                {Array.from({ length: heatPad }, (_, index) => (
+                  <span className="heatmap__cell heatmap__cell--blank" key={`pad-${index}`} />
+                ))}
+                {heat.map((count, index) => (
+                  <span
+                    key={`heat-${index}`}
+                    className={`heatmap__cell heatmap__cell--l${heatLevel(count)}`}
+                    title={
+                      count > 0
+                        ? `${heat.length - index} 天前：${count} 次`
+                        : `${heat.length - index} 天前：没有学习`
+                    }
+                  />
+                ))}
+                {Array.from({ length: heatTail }, (_, index) => (
+                  <span
+                    className="heatmap__cell heatmap__cell--blank"
+                    key={`tail-${index}`}
+                  />
+                ))}
+              </div>
+              <div className="heatmap__legend">
+                <span>少</span>
+                <span className="heatmap__cell heatmap__cell--l0" />
+                <span className="heatmap__cell heatmap__cell--l1" />
+                <span className="heatmap__cell heatmap__cell--l2" />
+                <span className="heatmap__cell heatmap__cell--l3" />
+                <span className="heatmap__cell heatmap__cell--l4" />
+                <span>多</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* --- what is coming, and what will not stick ------------------ */}
+      <section className="stats__split">
+        <div className="card">
+          <div className="card__body">
+            <div className="stats__card-head">
+              <div>
+                <h2 className="section-title">未来七天复习量</h2>
+                <p className="section-subtitle">到期卡片按天分布，逾期都算在今天</p>
+              </div>
+              <span className="stats__badge">
+                {forecast.length === 0 ? "暂无数据" : `共 ${forecastTotal} 张`}
+              </span>
+            </div>
+
+            <div className="bars bars--roomy">
+              {forecast.map((value, index) => (
+                <div className="bar" key={`forecast-${index}`}>
+                  <span className="bar__value">{value || ""}</span>
+                  <div className="bar__track">
+                    <div
+                      className={`bar__fill ${index === 0 ? "" : "bar__fill--muted"}`}
+                      style={{ height: `${(value / forecastMax) * 100}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`bar__label ${index === 0 ? "bar__label--today" : ""}`}
+                  >
+                    {index === 0 ? "今天" : `+${index}`}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div className="card__body">
+            <div className="stats__card-head">
+              <div>
+                <h2 className="section-title">记不住的词</h2>
+                <p className="section-subtitle">忘记 8 次以上。再刷一遍没用，要改卡片</p>
+              </div>
+              <span className="stats__badge">{leeches.length}</span>
+            </div>
+
+            {leeches.length === 0 ? (
+              <p className="stats__empty">还没有反复忘记的词。</p>
+            ) : (
+              <>
+                <ul className="leeches">
+                  {leeches.map((word) => (
+                    <li className="leech" key={word.entryId}>
+                      <span className="leech__word">{word.word}</span>
+                      <span className="leech__meaning">{word.meaning}</span>
+                      <span className="leech__count">忘 {word.lapses} 次</span>
+                    </li>
+                  ))}
+                </ul>
+                {onStartWords && (
+                  <button
+                    type="button"
+                    className="button button--small"
+                    onClick={() => onStartWords(leeches.map((word) => word.entryId))}
+                  >
+                    集中复习这 {leeches.length} 个词
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* --- known words, and how to take the mark back -------------- */}
+      <section className="card">
+        <div className="card__body">
+          <div className="stats__card-head">
+            <div>
+              <h2 className="section-title">已认识的词</h2>
+              <p className="section-subtitle">
+                标记后不再出现在新词队列，取消会重新排队
+              </p>
+            </div>
+            <span className="stats__badge">{stats.known ?? 0}</span>
+          </div>
+
+          {knownWords.length === 0 ? (
+            <p className="stats__empty">
+              还没有标记过的词。学习时遇到已经会了的词，点「已认识」即可。
+            </p>
+          ) : (
+            <ul className="leeches">
+              {knownWords.map((entry) => (
+                <li className="leech" key={entry.id}>
+                  <span className="leech__word">{entry.word}</span>
+                  <span className="leech__meaning">{entry.meaning}</span>
+                  {onForgetKnown && (
+                    <button
+                      type="button"
+                      className="button button--small button--ghost"
+                      onClick={() => void onForgetKnown(entry.id)}
+                    >
+                      取消
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 

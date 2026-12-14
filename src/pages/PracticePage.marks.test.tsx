@@ -106,7 +106,9 @@ describe("choice marking", () => {
     });
   });
 
-  it("marks only green when the answer is right", async () => {
+  it("confirms a right answer before moving on", async () => {
+    const { recordReview } = await import("../lib/api");
+    vi.mocked(recordReview).mockClear();
     const { host, root, act } = await mount("choice");
 
     const options = [...host.querySelectorAll(".choice")];
@@ -114,11 +116,47 @@ describe("choice marking", () => {
       (options[1] as HTMLButtonElement).click();
     });
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, 80));
     });
 
+    // The feedback is on the option itself: it turns light green. Nothing
+    // floats elsewhere on the screen and nothing is recorded yet.
+    expect(host.querySelector(".practice__flash")).toBeNull();
+    expect(host.querySelectorAll(".choice--confirmed").length).toBe(1);
+    expect(recordReview).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(recordReview).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it("records a right pick and moves on", async () => {
+    const { recordReview } = await import("../lib/api");
+    vi.mocked(recordReview).mockClear();
+    const { host, root, act } = await mount("choice");
+
+    const options = [...host.querySelectorAll(".choice")];
+    await act(async () => {
+      (options[1] as HTMLButtonElement).click();
+    });
+    // The confirmation holds the question for ~450ms before advancing.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+
+    // A right answer is recorded instead of being marked green: the loop no
+    // longer stops to show the answer back to someone who just got it.
     expect(host.querySelectorAll(".choice--wrong").length).toBe(0);
-    expect(host.querySelectorAll(".choice--correct").length).toBe(1);
+    expect(recordReview).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(recordReview).mock.calls[0][0]).toMatchObject({
+      rating: 3,
+      correct: true,
+    });
 
     await act(async () => {
       root.unmount();

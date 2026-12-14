@@ -12,6 +12,8 @@ import {
   saveSetting,
   type AudioCacheInfo,
 } from "../lib/api";
+import { applyTheme, currentTheme, isTheme, type Theme } from "../lib/theme";
+import { speak } from "../lib/speech";
 
 interface SettingsPageProps {
   onReset: () => void;
@@ -35,6 +37,8 @@ export default function SettingsPage({
   const [accent, setAccent] = useState("us");
   const [autoSpeak, setAutoSpeak] = useState("true");
   const [typingSound, setTypingSound] = useState("true");
+  const [theme, setTheme] = useState<Theme>(() => currentTheme());
+  const [testingVoice, setTestingVoice] = useState(false);
   const [autoUpdate, setAutoUpdate] = useState("true");
   const [appVersion, setAppVersion] = useState("");
   const [cache, setCache] = useState<AudioCacheInfo>({ count: 0, sizeBytes: 0, directory: "" });
@@ -59,6 +63,14 @@ export default function SettingsPage({
     void fetchSetting("typingSound").then((value) => {
       if (value !== null) setTypingSound(value);
     });
+    // The database copy wins over what the boot script found, so clearing
+    // browser storage does not silently reset the theme.
+    void fetchSetting("theme").then((value) => {
+      if (isTheme(value)) {
+        setTheme(value);
+        applyTheme(value);
+      }
+    });
     void fetchSetting("autoCheckUpdates").then((value) => {
       if (value !== null) setAutoUpdate(value);
     });
@@ -81,6 +93,26 @@ export default function SettingsPage({
     notify("已保存");
   };
 
+  /**
+   * Play a known word and report which path produced the sound.
+   *
+   * "No audio" can mean the recording failed to download, the system voice is
+   * missing, or the device is muted. This button turns that into a sentence the
+   * learner can act on.
+   */
+  const testVoice = async () => {
+    setTestingVoice(true);
+    try {
+      const outcome = await speak("hello", accent === "uk" ? "uk" : "us");
+      if (outcome === "recording") notify("已播放真人录音，发音正常");
+      else if (outcome === "browser") notify("真人录音不可用，已改用系统语音");
+      else if (outcome === "superseded") notify("上一次播放被打断");
+      else notify("没有发出声音：请检查网络、系统音量与播放设备");
+    } finally {
+      setTestingVoice(false);
+    }
+  };
+
   /** Wipe the learning history. */
   const wipe = async () => {
     if (!window.confirm("确定要清空所有学习进度吗？此操作无法撤销。")) return;
@@ -91,6 +123,32 @@ export default function SettingsPage({
 
   return (
     <div className="grid" style={{ gap: 18, maxWidth: 720 }}>
+      <section className="card">
+        <div className="card__body">
+          <h2 className="section-title">外观</h2>
+          <p className="section-subtitle">夜间学习时深色更省眼。</p>
+
+          <div className="grid grid--2" style={{ gap: 16 }}>
+            <label className="field">
+              <span className="field__label">主题</span>
+              <select
+                className="input"
+                value={theme}
+                onChange={(event) => {
+                  const next = event.target.value as Theme;
+                  setTheme(next);
+                  applyTheme(next);
+                  void saveSetting("theme", next);
+                }}
+              >
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </section>
+
       <section className="card">
         <div className="card__body">
           <h2 className="section-title">学习偏好</h2>
@@ -184,6 +242,23 @@ export default function SettingsPage({
           <p className="section-subtitle">
             单词发音首次播放时会联网下载并缓存，之后离线也能播放。
           </p>
+
+          {/* A one-click check: it reports which of the two paths actually
+              produced sound, which is the only way to tell a network problem
+              from a muted device without listening. */}
+          <div style={{ marginBottom: 16 }}>
+            <button
+              type="button"
+              className="button button--small"
+              onClick={() => void testVoice()}
+              disabled={testingVoice}
+            >
+              {testingVoice ? "正在播放…" : "测试发音"}
+            </button>
+            <span className="field__hint" style={{ marginLeft: 10 }}>
+              没有声音时，先确认系统没有静音、播放设备正确。
+            </span>
+          </div>
 
           <div className="grid grid--2" style={{ gap: 16, marginBottom: 16 }}>
             <div className="stat">
@@ -298,7 +373,7 @@ export default function SettingsPage({
 
           <div className="field">
             <span className="field__label">内置词库</span>
-            <span className="gloss" style={{ color: "var(--ink-muted)" }}>
+            <span className="gloss" style={{ color: "var(--text-secondary)" }}>
               共 {lexiconTotal.toLocaleString()} 条词条，随应用一起分发。
             </span>
           </div>

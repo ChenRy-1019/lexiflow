@@ -80,6 +80,64 @@ fn cards_round_trip_through_the_database() {
 }
 
 #[test]
+fn known_words_can_be_marked_and_taken_back() {
+    let (_dir, db) = temp_db();
+
+    db.mark_known("cet4:abandon", 1_000).unwrap();
+    db.mark_known("cet4:ability", 2_000).unwrap();
+    // Marking again must not create a second row or fail.
+    db.mark_known("cet4:abandon", 3_000).unwrap();
+
+    assert_eq!(db.known_count().unwrap(), 2);
+    assert!(db.known_ids().unwrap().contains("cet4:abandon"));
+
+    // Newest first, so the management list shows what was just marked.
+    assert_eq!(
+        db.known_ids_newest(10).unwrap(),
+        vec!["cet4:ability".to_string(), "cet4:abandon".to_string()]
+    );
+
+    db.unmark_known("cet4:abandon").unwrap();
+    assert_eq!(db.known_count().unwrap(), 1);
+    assert!(!db.known_ids().unwrap().contains("cet4:abandon"));
+}
+
+#[test]
+fn resetting_progress_clears_known_words_too() {
+    let (_dir, db) = temp_db();
+    db.mark_known("cet4:abandon", 1_000).unwrap();
+    db.reset_progress().unwrap();
+    // Keeping the marks would hide those words from the next run-through.
+    assert_eq!(db.known_count().unwrap(), 0);
+}
+
+#[test]
+fn reopening_the_database_re_derives_mastery_from_stability() {
+    let dir = tempdir::TempDir::new("lexiflow-mastery").unwrap();
+    let path = dir.path().join("test.db");
+
+    {
+        let db = Db::open(path.clone()).unwrap();
+
+        // Correct twice under the old rule, but stability is only three days.
+        let mut weak = sample_card("cet4:abandon");
+        weak.card = Some("{\"stability\":3.2}".to_string());
+        weak.mastered = true;
+        db.upsert_card(&weak).unwrap();
+
+        // Well held, but never flagged.
+        let mut strong = sample_card("cet4:ability");
+        strong.card = Some("{\"stability\":64.0}".to_string());
+        strong.mastered = false;
+        db.upsert_card(&strong).unwrap();
+    }
+
+    let db = Db::open(path.clone()).unwrap();
+    assert!(!db.card("cet4:abandon").unwrap().unwrap().mastered);
+    assert!(db.card("cet4:ability").unwrap().unwrap().mastered);
+}
+
+#[test]
 fn upserting_the_same_card_updates_rather_than_duplicates() {
     let (_dir, db) = temp_db();
     let mut card = sample_card("cet4:abandon");
@@ -104,6 +162,9 @@ fn logs_are_filtered_by_the_requested_window() {
         rating: 3,
         duration_ms: 500,
         mode: "spelling".into(),
+        state: 2,
+        elapsed_days: 4,
+        scheduled_days: 4,
     })
     .unwrap();
     db.add_log(&ReviewLog {
@@ -112,6 +173,9 @@ fn logs_are_filtered_by_the_requested_window() {
         rating: 1,
         duration_ms: 900,
         mode: "choice".into(),
+        state: 2,
+        elapsed_days: 9,
+        scheduled_days: 9,
     })
     .unwrap();
 

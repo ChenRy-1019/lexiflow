@@ -175,19 +175,10 @@ describe("stepping back", () => {
     await act(async () => {
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
+    // A right answer is confirmed for ~450ms and then recorded automatically;
+    // there is no rating step to click any more.
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
-    });
-
-    // Rate it, which advances and writes the review.
-    await act(async () => {
-      const rate = [...host.querySelectorAll("button")].find(
-        (button) => button.textContent?.includes("记得"),
-      );
-      rate?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await new Promise((resolve) => setTimeout(resolve, 700));
     });
 
     const afterRating = (api.recordReview as ReturnType<typeof vi.fn>).mock.calls.length;

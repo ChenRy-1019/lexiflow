@@ -72,7 +72,7 @@ export interface ReviewCard {
  * `1` learning, `2` review, `3` relearning.
  */
 export type FsrsCard = {
-  /** Days until the card is due, floored at zero. */
+  /** Epoch milliseconds of the next scheduled review. */
   due: number;
   /** Current stability in days. */
   stability: number;
@@ -80,14 +80,22 @@ export type FsrsCard = {
   difficulty: number;
   /** Epoch milliseconds of the last review. */
   lastReview: number;
-  /** Epoch milliseconds the card entered its current state. */
+  /** Days between the last review and this one, as FSRS scheduled it. */
   scheduledDays: number;
   /** Number of consecutive successful reviews. */
   reps: number;
   /** Number of times the card was forgotten. */
   lapses: number;
-  /** Epoch milliseconds the card was created. */
-  dueAt?: number;
+  /**
+   * FSRS state: 0 new, 1 learning, 2 review, 3 relearning.
+   *
+   * This has to survive the round trip. It used to be hard-coded to 2 when
+   * loading, which silently turned every learning card into a review card and
+   * made the short-term scheduler unreachable.
+   */
+  state: number;
+  /** Which learning step the card sits on, for intervals under a day. */
+  learningSteps: number;
 };
 
 /** The four buttons available when reviewing a card. */
@@ -99,14 +107,36 @@ export interface ReviewLog {
   /** Epoch milliseconds. */
   at: number;
   rating: Rating;
-  /** The rating the user actually chose. */
+  /** How long the answer took. */
   durationMs: number;
   /** Which study mode produced the review. */
   mode: StudyMode;
+  /**
+   * The card's FSRS state *before* this review.
+   *
+   * The optimiser needs it: a failure on a learning card and a failure on a
+   * review card mean different things, and without the column the two cannot
+   * be told apart afterwards.
+   */
+  state: number;
+  /** Whole days between the previous review and this one. */
+  elapsedDays: number;
+  /** Days FSRS had scheduled before this review. */
+  scheduledDays: number;
 }
 
 /** Study modes offered by the practice page. */
-export type StudyMode = "spelling" | "choice" | "dictation";
+export type StudyMode = "spelling" | "choice" | "dictation" | "cloze";
+
+/**
+ * What the learner picks before a session.
+ *
+ * `rotate` is a plan rather than a question type: it means the session cycles
+ * through the modes instead of staying on one. Keeping it here means the choice
+ * is visible in the same picker as the modes, rather than being a hidden
+ * setting that silently changes what appears.
+ */
+export type StudyMethod = StudyMode | "rotate";
 
 /** Which slice of the vocabulary a session draws from. */
 export type StudyScope = "mix" | "new" | "review";
@@ -156,4 +186,25 @@ export interface DashboardStats {
   weekAccuracy?: number;
   /** The longest run of consecutive study days on record. */
   bestStreak?: number;
+  /**
+   * Cards due on each of the next seven study days, today first.
+   *
+   * Everything already overdue is counted on day zero, so the first bar is
+   * the work waiting right now rather than a historical figure.
+   */
+  forecast?: number[];
+  /** Reviews on each of the last 182 study days, oldest first. */
+  heatmap?: number[];
+  /** Words the learner marked as already known. */
+  known?: number;
+  /** Words that keep being forgotten, worst first. */
+  leeches?: LeechWord[];
+}
+
+/** A word the learner keeps failing. */
+export interface LeechWord {
+  entryId: string;
+  word: string;
+  meaning: string;
+  lapses: number;
 }

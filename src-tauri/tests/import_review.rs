@@ -107,7 +107,7 @@ fn an_imported_word_can_be_rated() {
 }
 
 #[test]
-fn rating_the_same_imported_word_twice_counts_toward_mastery() {
+fn rating_the_same_imported_word_twice_counts_both_answers() {
     let dir = tempdir::TempDir::new("lexiflow-review").unwrap();
     let mut db = Db::open(dir.path().join("test.db")).unwrap();
     let ids = import(&mut db, "import-r2");
@@ -133,8 +133,35 @@ fn rating_the_same_imported_word_twice_counts_toward_mastery() {
     let cards = db.all_cards().unwrap();
     let card = cards.get(&ids[0]).expect("card should exist");
     assert_eq!(card.correct_count, 2);
-    // Two correct reviews is the mastery threshold.
-    assert!(card.mastered);
+    // Two answers are not mastery. With no stability reading the word has not
+    // shown that it will still be there in a month.
+    assert!(!card.mastered);
+}
+
+#[test]
+fn an_imported_word_with_high_stability_is_mastered() {
+    let dir = tempdir::TempDir::new("lexiflow-review").unwrap();
+    let mut db = Db::open(dir.path().join("test.db")).unwrap();
+    let ids = import(&mut db, "import-r2b");
+
+    record_review(
+        &db,
+        ReviewInput {
+            entry_id: &ids[0],
+            expected: "abandon",
+            card_json: Some(r#"{"due":1700086400000,"stability":35.0,"scheduledDays":30}"#.into()),
+            due: 1_700_086_400_000,
+            state: 2,
+            correct: true,
+            rating: 3,
+            mode: "spelling",
+            duration_ms: 500,
+        },
+        1_700_000_000_000,
+    );
+
+    let cards = db.all_cards().unwrap();
+    assert!(cards.get(&ids[0]).expect("card should exist").mastered);
 }
 
 #[test]

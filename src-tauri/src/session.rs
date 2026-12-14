@@ -59,6 +59,11 @@ pub struct PendingSession {
     pub scope: String,
     /// The mode the learner was using.
     pub mode: String,
+    /// Whether the session rotates through the modes instead of staying on
+    /// `mode`. Defaults to false so a session saved by an older build resumes
+    /// in the single mode it recorded.
+    #[serde(default)]
+    pub rotate: bool,
     /// How many words the session was asked for.
     pub limit: usize,
     /// Epoch milliseconds of the last update.
@@ -80,6 +85,25 @@ impl PendingSession {
     pub fn remaining(&self) -> usize {
         self.ids.len().saturating_sub(self.answered)
     }
+}
+
+/// Drop the words the learner has marked as already known.
+///
+/// This runs before the session is built rather than inside it, so the
+/// selection rules stay unchanged and the same pool can still be studied when
+/// it is asked for explicitly.
+pub fn excluding_known(
+    entry_ids: &[String],
+    known: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    if known.is_empty() {
+        return entry_ids.to_vec();
+    }
+    entry_ids
+        .iter()
+        .filter(|id| !known.contains(*id))
+        .cloned()
+        .collect()
 }
 
 /// Choose the entries for the next session.
@@ -162,16 +186,121 @@ pub fn build_all(entry_ids: &[String], cards: &HashMap<String, Card>, limit: usi
 ///
 /// `correct` is whether the learner got it right; showing the answer and
 /// skipping both count as a lapse because neither demonstrates recall.
+///
+/// Mastery is decided by stability, not by counting correct answers. Two quick
+/// successes a day apart leave stability near three days, and two well-spaced
+/// ones reach only about ten to fifteen — both far short of "learnt", yet both
+/// used to satisfy the old two-answer rule.
 pub fn updated_counts(
     previous_correct: i64,
     previous_lapses: i64,
     correct: bool,
+    stability_days: f64,
 ) -> (i64, i64, bool) {
     let correct_count = previous_correct + i64::from(correct);
     let lapse_count = previous_lapses + i64::from(!correct);
-    // A word counts as mastered after two independent successful reviews.
-    let mastered = correct_count >= crate::MASTERY_THRESHOLD;
+    let mastered = stability_days >= crate::MASTERY_STABILITY_DAYS;
     (correct_count, lapse_count, mastered)
+}
+
+/// Read the stability out of a stored FSRS card.
+///
+/// The card is opaque JSON as far as the backend is concerned, so the one field
+/// that matters is pulled out here rather than duplicating the whole shape.
+pub fn card_stability(card_json: Option<&str>) -> f64 {
+    card_json
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .and_then(|value| value.get("stability").and_then(|v| v.as_f64()))
+        .unwrap_or(0.0)
+}
+
+/// Read the last scheduled interval out of a stored FSRS card.
+pub fn card_scheduled_days(card_json: Option<&str>) -> Option<i64> {
+    card_json
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .and_then(|value| value.get("scheduledDays").and_then(|v| v.as_i64()))
+}
+
+/// How many times a word must be forgotten before it is treated as a leech.
+///
+/// Anki's default is eight. Eight failures on one word is no longer bad luck,
+/// and every further review spent on it is time taken from words that would
+/// stick. Warnings start earlier on the practice page; this is where the word
+/// moves to the repair list.
+pub const LEECH_THRESHOLD: i64 = 8;
+
+/// The number of cards due on each of the next `days` study days.
+///
+/// Everything that is already overdue counts towards today, because it is work
+/// waiting now rather than work from some earlier day. Only cards whose due
+/// date has been set are counted; a card that has never been reviewed is new,
+/// not due.
+pub fn forecast(
+    cards: &HashMap<String, Card>,
+    now_ms: i64,
+    local_offset_ms: i64,
+    days: usize,
+) -> Vec<i64> {
+    const DAY: i64 = 86_400_000;
+    let today = (now_ms + local_offset_ms).div_euclid(DAY);
+    let mut counts = vec![0i64; days];
+
+    for card in cards.values() {
+        if card.due <= 0 {
+            continue;
+        }
+        let day = (card.due + local_offset_ms).div_euclid(DAY);
+        // Overdue work lands on today rather than disappearing off the chart.
+        let index = (day - today).max(0);
+        if let Some(slot) = counts.get_mut(index as usize) {
+            *slot += 1;
+        }
+    }
+
+    counts
+}
+
+/// The number of reviews on each of the last `days` study days.
+///
+/// The result is oldest first, so it can be laid out left to right as a
+/// calendar. Days with no reviews are zero rather than absent, which keeps the
+/// grid square for the renderer.
+pub fn heatmap(
+    logs: &[crate::db::ReviewLog],
+    now_ms: i64,
+    local_offset_ms: i64,
+    days: usize,
+) -> Vec<i64> {
+    const DAY: i64 = 86_400_000;
+    let today = (now_ms + local_offset_ms).div_euclid(DAY);
+    let mut counts = vec![0i64; days];
+
+    for log in logs {
+        let day = (log.at + local_offset_ms).div_euclid(DAY);
+        let ago = today - day;
+        if ago >= 0 && (ago as usize) < days {
+            counts[days - 1 - ago as usize] += 1;
+        }
+    }
+
+    counts
+}
+
+/// The words that have been forgotten at least `threshold` times, worst first.
+pub fn leeches(
+    cards: &HashMap<String, Card>,
+    threshold: i64,
+    limit: usize,
+) -> Vec<(String, i64)> {
+    let mut found: Vec<(String, i64)> = cards
+        .values()
+        .filter(|card| card.lapse_count >= threshold)
+        .map(|card| (card.entry_id.clone(), card.lapse_count))
+        .collect();
+    // The identifier breaks ties so the list does not reshuffle between calls.
+    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    found.truncate(limit);
+    found
 }
 
 /// The longest run of consecutive study days on record.
@@ -270,6 +399,7 @@ pub fn record_review(db: &crate::db::Db, input: ReviewInput<'_>, now_ms: i64) ->
         existing.as_ref().map(|c| c.correct_count).unwrap_or(0),
         existing.as_ref().map(|c| c.lapse_count).unwrap_or(0),
         input.correct,
+        card_stability(input.card_json.as_deref()),
     );
     let first_seen_at = existing
         .as_ref()
@@ -296,6 +426,17 @@ pub fn record_review(db: &crate::db::Db, input: ReviewInput<'_>, now_ms: i64) ->
         rating: input.rating,
         duration_ms: input.duration_ms,
         mode: input.mode.to_string(),
+        // Taken from the card as it stood before this review, so the log says
+        // what the learner actually faced rather than what came out of it.
+        state: existing.as_ref().map(|c| c.state).unwrap_or(0),
+        elapsed_days: existing
+            .as_ref()
+            .map(|c| ((now_ms - c.last_seen_at).max(0) as f64 / 86_400_000.0).round() as i64)
+            .unwrap_or(0),
+        scheduled_days: existing
+            .as_ref()
+            .and_then(|c| card_scheduled_days(c.card.as_deref()))
+            .unwrap_or(0),
     });
 
     if !input.correct {
@@ -380,11 +521,119 @@ mod tests {
     }
 
     #[test]
-    fn a_word_needs_two_correct_answers_to_be_mastered() {
-        assert_eq!(updated_counts(0, 0, true), (1, 0, false));
-        assert_eq!(updated_counts(1, 0, true), (2, 0, true));
-        assert_eq!(updated_counts(2, 0, false), (2, 1, true));
-        assert_eq!(updated_counts(0, 0, false), (0, 1, false));
+    fn mastery_follows_stability_not_the_number_of_answers() {
+        // Two quick successes leave stability in the single digits. Counting
+        // answers used to call that mastered.
+        assert_eq!(updated_counts(0, 0, true, 2.3), (1, 0, false));
+        assert_eq!(updated_counts(1, 0, true, 12.0), (2, 0, false));
+        // Thirty days of stability is the bar.
+        assert_eq!(updated_counts(2, 0, true, 30.0), (3, 0, true));
+        // A single lapse does not revoke mastery while the word is still well
+        // held; the counters move but the badge stays.
+        assert_eq!(updated_counts(3, 0, false, 45.0), (3, 1, true));
+        assert_eq!(updated_counts(0, 0, false, 0.0), (0, 1, false));
+    }
+
+    #[test]
+    fn the_forecast_puts_overdue_work_on_today() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_700_000_000_000;
+        let mut cards = HashMap::new();
+
+        // Three days overdue: it is work waiting now, not a past day.
+        cards.insert("overdue".to_string(), card(now - 3 * DAY, 1, false));
+        cards.insert("tomorrow".to_string(), card(now + DAY, 1, false));
+        cards.insert("tomorrow-later".to_string(), card(now + DAY + 3_600_000, 1, false));
+        // A card that has never been reviewed is new, not due.
+        cards.insert("never".to_string(), card(0, 0, false));
+
+        let counts = forecast(&cards, now, 0, 7);
+        assert_eq!(counts.len(), 7);
+        assert_eq!(counts[0], 1);
+        assert_eq!(counts[1], 2);
+        assert_eq!(counts.iter().sum::<i64>(), 3);
+    }
+
+    #[test]
+    fn the_heatmap_puts_the_newest_day_last() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_700_000_000_000;
+        let mut log = |at: i64| crate::db::ReviewLog {
+            entry_id: "x".into(),
+            at,
+            rating: 3,
+            duration_ms: 500,
+            mode: "spelling".into(),
+            state: 2,
+            elapsed_days: 0,
+            scheduled_days: 0,
+        };
+
+        let logs = vec![log(now), log(now - DAY), log(now - DAY), log(now - 5 * DAY)];
+        let counts = heatmap(&logs, now, 0, 7);
+
+        assert_eq!(counts.len(), 7);
+        // Index 6 is today, index 5 yesterday, index 1 five days ago.
+        assert_eq!(counts[6], 1);
+        assert_eq!(counts[5], 2);
+        assert_eq!(counts[1], 1);
+        assert_eq!(counts.iter().sum::<i64>(), 4);
+    }
+
+    #[test]
+    fn the_heatmap_ignores_days_outside_the_window() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_700_000_000_000;
+        let old = crate::db::ReviewLog {
+            entry_id: "x".into(),
+            at: now - 30 * DAY,
+            rating: 3,
+            duration_ms: 500,
+            mode: "spelling".into(),
+            state: 2,
+            elapsed_days: 0,
+            scheduled_days: 0,
+        };
+
+        assert_eq!(heatmap(&[old], now, 0, 7).iter().sum::<i64>(), 0);
+    }
+
+    #[test]
+    fn known_words_are_dropped_from_the_pool() {
+        let pool = ids(&["known-a", "fresh", "known-b"]);
+        let known: std::collections::HashSet<String> =
+            ["known-a".to_string(), "known-b".to_string()].into_iter().collect();
+
+        assert_eq!(excluding_known(&pool, &known), vec!["fresh".to_string()]);
+        // An empty set must not copy the whole pool unnecessarily, but the
+        // result still has to be the same.
+        assert_eq!(excluding_known(&pool, &Default::default()), pool);
+    }
+
+    #[test]
+    fn leeches_are_worst_first_and_respect_the_limit() {
+        let mut cards = HashMap::new();
+        for (name, lapses) in [("a", 12), ("b", 9), ("c", 8), ("d", 3)] {
+            let mut entry = card(0, 0, false);
+            entry.entry_id = name.to_string();
+            entry.lapse_count = lapses;
+            cards.insert(name.to_string(), entry);
+        }
+
+        let worst = leeches(&cards, LEECH_THRESHOLD, 2);
+        assert_eq!(worst, vec![("a".to_string(), 12), ("b".to_string(), 9)]);
+        // A word forgotten three times is not in the repair list.
+        assert_eq!(leeches(&cards, LEECH_THRESHOLD, 10).len(), 3);
+    }
+
+    #[test]
+    fn stability_is_read_from_the_stored_card() {
+        assert_eq!(card_stability(None), 0.0);
+        assert_eq!(card_stability(Some("not json")), 0.0);
+        assert_eq!(
+            card_stability(Some(r#"{"stability":42.5,"difficulty":5.0}"#)),
+            42.5
+        );
     }
 
     #[test]

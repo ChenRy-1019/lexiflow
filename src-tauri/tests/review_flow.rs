@@ -45,15 +45,28 @@ mod tempdir {
 }
 
 /// The card the frontend would send after an FSRS review.
+///
+/// Stability stays low here on purpose: a word reviewed twice within a few days
+/// is not yet mastered, however many times it was answered.
 const FSRS_CARD: &str = r#"{"due":1700000000000,"stability":3.2,"difficulty":5.1,"lastReview":1699990000000,"scheduledDays":3,"reps":1,"lapses":0}"#;
 
-fn review(db: &Db, entry_id: &str, correct: bool, rating: i64, now: i64) -> lexiflow_lib::testing::ReviewOutcome {
+/// A card whose stability has grown past the mastery bar.
+const MASTERED_CARD: &str = r#"{"due":1700000000000,"stability":42.0,"difficulty":5.1,"lastReview":1699990000000,"scheduledDays":40,"reps":6,"lapses":0}"#;
+
+fn review_with(
+    db: &Db,
+    entry_id: &str,
+    card_json: &str,
+    correct: bool,
+    rating: i64,
+    now: i64,
+) -> lexiflow_lib::testing::ReviewOutcome {
     record_review(
         db,
         ReviewInput {
             entry_id,
             expected: "abandon",
-            card_json: Some(FSRS_CARD.to_string()),
+            card_json: Some(card_json.to_string()),
             due: 1_700_000_000_000,
             state: 2,
             correct,
@@ -63,6 +76,10 @@ fn review(db: &Db, entry_id: &str, correct: bool, rating: i64, now: i64) -> lexi
         },
         now,
     )
+}
+
+fn review(db: &Db, entry_id: &str, correct: bool, rating: i64, now: i64) -> lexiflow_lib::testing::ReviewOutcome {
+    review_with(db, entry_id, FSRS_CARD, correct, rating, now)
 }
 
 #[test]
@@ -89,21 +106,35 @@ fn a_correct_review_is_written_and_counted() {
 }
 
 #[test]
-fn a_second_correct_review_masters_the_word() {
+fn two_quick_correct_reviews_do_not_master_a_word() {
     let dir = tempdir::TempDir::new("lexiflow-mastery").unwrap();
     let db = Db::open(dir.path().join("test.db")).unwrap();
 
     let first = review(&db, "cet4:abandon", true, 3, 1_699_990_000_000);
     assert!(!first.mastered);
 
+    // Counting answers used to call this mastered. Stability is still about
+    // three days, so the word is not held well enough to deserve the badge.
     let second = review(&db, "cet4:abandon", true, 3, 1_700_000_000_000);
-    assert!(second.mastered);
+    assert!(!second.mastered);
     assert_eq!(second.correct_count, 2);
 
     let card = db.card("cet4:abandon").unwrap().unwrap();
-    assert!(card.mastered);
+    assert!(!card.mastered);
     // The first-seen timestamp must not move once the word is known.
     assert_eq!(card.first_seen_at, 1_699_990_000_000);
+}
+
+#[test]
+fn a_word_with_high_stability_is_mastered() {
+    let dir = tempdir::TempDir::new("lexiflow-stable").unwrap();
+    let db = Db::open(dir.path().join("test.db")).unwrap();
+
+    let outcome = review_with(&db, "cet4:abandon", MASTERED_CARD, true, 3, 1_700_000_000_000);
+    assert!(outcome.mastered);
+
+    let card = db.card("cet4:abandon").unwrap().unwrap();
+    assert!(card.mastered);
 }
 
 #[test]
@@ -144,10 +175,11 @@ fn the_dashboard_counters_follow_the_reviews() {
     let dir = tempdir::TempDir::new("lexiflow-dashboard").unwrap();
     let db = Db::open(dir.path().join("test.db")).unwrap();
 
-    // Two words, one of them mastered.
+    // Two words, one of them mastered. Mastery comes from stability, so the
+    // second word is reviewed with a card whose stability is already high.
     review(&db, "cet4:abandon", true, 3, 1_699_990_000_000);
     review(&db, "cet4:abandon", true, 3, 1_700_000_000_000);
-    review(&db, "cet4:ability", true, 3, 1_700_000_000_000);
+    review_with(&db, "cet4:ability", MASTERED_CARD, true, 3, 1_700_000_000_000);
 
     let cards = db.all_cards().unwrap();
     assert_eq!(cards.len(), 2);

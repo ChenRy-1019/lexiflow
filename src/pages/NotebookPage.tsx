@@ -90,7 +90,7 @@ export default function NotebookPage({ onStart, onRefresh }: NotebookPageProps) 
                     <span className="word" style={{ width: 200, fontSize: 15 }}>
                       {entry?.word ?? item.entryId.split(":").slice(1).join(":")}
                     </span>
-                    <span className="gloss" style={{ flex: 1, color: "var(--ink-muted)" }}>
+                    <span className="gloss" style={{ flex: 1, color: "var(--text-secondary)" }}>
                       {entry?.meaning ?? "—"}
                     </span>
                     {item.wrongCount > 0 && (

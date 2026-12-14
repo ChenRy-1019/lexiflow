@@ -99,6 +99,20 @@ let currentUrl: string | null = null;
 let pendingResolve: (() => void) | null = null;
 
 /**
+ * Gives up on a playback that never reports an end.
+ *
+ * A muted output device, a device that was unplugged mid-word, or a web view
+ * that blocks the media element can leave `play()` pending forever. Until this
+ * existed, one such attempt left the speaking flag set and every later request
+ * waiting on it — the pronunciation button looked dead for the rest of the
+ * session.
+ */
+let pendingTimer: number | null = null;
+
+/** How long a single word may take before it is treated as silent. */
+const PLAYBACK_WATCHDOG_MS = 10_000;
+
+/**
  * The current request number.
  *
  * Every play request takes a number; a request whose number is no longer the
@@ -134,11 +148,29 @@ export function playRecording(base64: string, rate = 1): Promise<void> {
     player.src = currentUrl;
     player.playbackRate = rate;
     pendingResolve = resolve;
+
+    if (pendingTimer !== null) window.clearTimeout(pendingTimer);
+    pendingTimer = window.setTimeout(() => {
+      pendingTimer = null;
+      pendingResolve = null;
+      // Resolve rather than reject: the learner hears nothing either way, and
+      // a rejection here would be reported as a broken recording.
+      resolve();
+    }, PLAYBACK_WATCHDOG_MS);
+
     player.onended = () => {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
       pendingResolve = null;
       resolve();
     };
     player.onerror = () => {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
       pendingResolve = null;
       reject(new Error("cannot play the recording"));
     };
@@ -153,6 +185,11 @@ export function playRecording(base64: string, rate = 1): Promise<void> {
 export function stopSpeaking(): void {
   // Invalidate every request that has not reached the speaker yet.
   generation += 1;
+
+  if (pendingTimer !== null) {
+    window.clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
 
   if (pendingResolve) {
     const resolve = pendingResolve;

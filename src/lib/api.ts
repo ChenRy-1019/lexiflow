@@ -199,6 +199,21 @@ export async function addToNotebook(entryId: string): Promise<void> {
   return call<void>("add_to_notebook", { entryId }, undefined);
 }
 
+/**
+ * Mark a word as already known, or take the mark back.
+ *
+ * Known words are skipped when a session is built, so this is how a learner
+ * stops re-studying vocabulary they already own.
+ */
+export async function markKnown(entryId: string, known: boolean): Promise<void> {
+  return call<void>("mark_known", { entryId, known }, undefined);
+}
+
+/** The words currently marked as known, newest first. */
+export async function fetchKnownWords(limit = 24): Promise<Entry[]> {
+  return call<Entry[]>("list_known", { limit }, []);
+}
+
 /** Remove a word from the notebook. */
 export async function removeFromNotebook(entryId: string): Promise<void> {
   return call<void>("remove_from_notebook", { entryId }, undefined);
@@ -298,6 +313,8 @@ export interface PendingSession {
   bookId: string;
   scope: StudyScope;
   mode: StudyMode;
+  /** Whether the session rotates through the modes. */
+  rotate?: boolean;
   limit: number;
   updatedAt: number;
 }

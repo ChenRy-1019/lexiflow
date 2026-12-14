@@ -17,6 +17,9 @@ fn entry(day_offset: i64, rating: i64) -> ReviewLog {
         rating,
         duration_ms: 800,
         mode: "spelling".into(),
+        state: 2,
+        elapsed_days: 0,
+        scheduled_days: 0,
     }
 }
 
@@ -83,6 +86,9 @@ fn the_learner_offset_is_respected() {
             rating: 3,
             duration_ms: 800,
             mode: "spelling".into(),
+            state: 2,
+            elapsed_days: 0,
+            scheduled_days: 0,
         },
         ReviewLog {
             entry_id: "cet4:abandon".into(),
@@ -90,6 +96,9 @@ fn the_learner_offset_is_respected() {
             rating: 3,
             duration_ms: 800,
             mode: "spelling".into(),
+            state: 2,
+            elapsed_days: 0,
+            scheduled_days: 0,
         },
     ];
 

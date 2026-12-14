@@ -171,10 +171,11 @@ describe("keyboard shortcuts", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
 
-    // After the copy the answer is hidden again, so the word has to be typed
-    // a second time before the rating row appears.
+    // After the copy the answer is hidden again. Deliberately type a wrong
+    // word: a right one now advances by itself, and the point of this test is
+    // that the number keys still rate a graded answer.
     await act(async () => {
-      setter?.call(field, "flutter");
+      setter?.call(field, "fluter");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => {
@@ -184,9 +185,9 @@ describe("keyboard shortcuts", () => {
       await new Promise((resolve) => setTimeout(resolve, 120));
     });
 
-    // Now 1-4 rate the word; with a single word the round then reports that
-    // it is finished.
-    await pressKey("3", act, { ctrlKey: false });
+    // Now 1-2 rate the word — "记得" is not on offer after a wrong answer.
+    // With a single word the round then reports that it is finished.
+    await pressKey("2", act, { ctrlKey: false });
 
     expect(host.textContent).toContain("这一轮完成了");
 

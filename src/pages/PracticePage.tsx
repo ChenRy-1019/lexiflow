@@ -6,6 +6,7 @@ import {
   buildSession,
   fetchCards,
   fetchSetting,
+  markKnown,
   recordReview,
   removeFromNotebook,
   saveSetting,
@@ -21,6 +22,9 @@ import {
 } from "../lib/api";
 import { formatInterval, previewIntervals, review as fsrsReview } from "../lib/fsrs";
 import { memoryStanding } from "../lib/memory";
+import { clozeParts, hasCloze } from "../lib/cloze";
+import { MODE_CYCLE, nextMode } from "../lib/modes";
+import { clampRating, GRADES_AFTER_FAILURE } from "../lib/rating";
 import { prefetch, speak, stopSpeaking, whenVoicesReady, type Accent } from "../lib/speech";
 import { playSound, preloadSounds, setSoundEnabled } from "../lib/sounds";
 import type { FsrsCard, Rating, StudyMode, StudyScope } from "../lib/types";
@@ -114,6 +118,8 @@ interface PracticePageProps {
   initialBookId?: string;
   /** The mode chosen on the home page. */
   initialMode?: StudyMode;
+  /** Whether the session cycles through the modes. */
+  initialRotate?: boolean;
   /** The scope chosen on the home page. */
   initialScope?: StudyScope;
   /** How many words this session should contain. */
@@ -134,10 +140,49 @@ interface PracticePageProps {
 }
 
 /** The practice page: one word at a time, graded with FSRS. */
+
+/**
+ * The four FSRS buttons.
+ *
+ * "Hard" means the word *was* recalled, just with effort. When the button said
+ * "困难" learners read it as "I found this difficult" and pressed it for words
+ * they had actually forgotten, which teaches FSRS that a failed recall was a
+ * success and pushes the interval out. The wording now names the recall rather
+ * than the feeling.
+ */
+/** How long the "correct" confirmation stays on screen before advancing. */
+const CORRECT_FLASH_MS = 450;
+
+const RATING_LABELS: Record<Rating, string> = {
+  1: "忘了",
+  2: "费劲",
+  3: "记得",
+  4: "秒答",
+};
+
+const RATING_HINTS: Record<Rating, string> = {
+  1: "完全没想起来",
+  2: "想起来了，但很吃力",
+  3: "想起来了",
+  4: "一眼就认出来",
+};
+
+/**
+ * The width of a cloze blank, in characters.
+ *
+ * The blank is drawn as a rule under empty space rather than by repeating an
+ * underscore character: repeated `＿` split apart under the sentence font and
+ * read as a row of separate dashes.
+ */
+function blankWidth(word: string): number {
+  const letters = word.replace(/[^A-Za-z]/g, "").length;
+  return Math.min(Math.max(letters, 3), 16);
+}
 export default function PracticePage({
   books,
   initialBookId = "",
   initialMode = "spelling",
+  initialRotate = false,
   initialScope = "mix",
   initialLimit = 20,
   initialEntryIds,
@@ -148,6 +193,14 @@ export default function PracticePage({
   notify,
 }: PracticePageProps) {
   const [mode, setMode] = useState<StudyMode>(initialMode);
+  /**
+   * Whether the session rotates through the modes.
+   *
+   * This used to be a setting that changed the mode behind the learner's back.
+   * It is now a deliberate choice made next to the modes ("轮换"), and a
+   * specific mode always stays put.
+   */
+  const [rotate, setRotate] = useState(initialRotate);
   const [scope, setScope] = useState<StudyScope>(initialScope);
   const [bookId, setBookId] = useState<string>(initialBookId);
   const [sessionSize, setSessionSize] = useState(initialLimit);
@@ -203,6 +256,14 @@ export default function PracticePage({
   /** The current mode, readable from callbacks that must not depend on it. */
   const modeRef = useRef(mode);
 
+  /** Set while a review is being written, so one answer cannot be recorded twice. */
+  const committing = useRef(false);
+
+  /** True for a beat after a right answer, so the confirmation can be seen. */
+  const [flash, setFlash] = useState(false);
+  /** Set while the confirmation is showing, so a second submit is ignored. */
+  const advancing = useRef(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
 
   /**
@@ -217,6 +278,9 @@ export default function PracticePage({
 
   const current = queue[index] ?? null;
   const finished = queue.length > 0 && index >= queue.length;
+
+  /** The sentence with this word blanked, when the corpus has one. */
+  const cloze = useMemo(() => (current ? clozeParts(current) : null), [current]);
 
   /** Turn backend entries into the queue the page renders. */
   const toQueue = useCallback(
@@ -301,6 +365,7 @@ export default function PracticePage({
         bookId: nextBook,
         scope: nextScope,
         mode: modeRef.current,
+        rotate,
         limit: size,
         updatedAt: Date.now(),
       });
@@ -331,6 +396,9 @@ export default function PracticePage({
       setBookId(session.bookId);
       setScope(session.scope);
       setMode(session.mode);
+      // A session saved by an older build has no rotate field; it resumes in
+      // the single mode it recorded.
+      setRotate(Boolean(session.rotate));
       setSessionSize(session.limit);
       setQueue(mapped);
       setIndex(0);
@@ -538,29 +606,162 @@ export default function PracticePage({
   }, [current]);
 
   /** Grade the typed answer against the expected word. */
+  /** Remember where the learner is, before stepping away from it. */
+  const pushHistory = useCallback(() => {
+    setHistory((past) => [
+      // A cap keeps a long session from growing without bound.
+      ...past.slice(-49),
+      { index, typed, graded, copySpelling },
+    ]);
+  }, [index, typed, graded, copySpelling]);
+
+  /**
+   * Record the answer and move to the next word.
+   *
+   * `correct` is passed explicitly rather than read from the grade state,
+   * because a right answer no longer stops to ask for a rating: producing the
+   * word is the strongest evidence the scheduler can get, and the extra tap
+   * only slowed the loop down. The rating row is still offered when the answer
+   * was wrong or revealed — that is the case where the learner's judgement
+   * actually adds information.
+   */
+  const finish = useCallback(
+    async (correct: boolean, rating: Rating) => {
+      // A correct answer now advances without setting `graded`, so the state
+      // guard that used to prevent a double submit is gone. Holding Enter on a
+      // correct answer would otherwise record the card twice and skip a word.
+      if (!current || committing.current) return;
+      committing.current = true;
+
+      try {
+        // Multiple choice can only ask for recognition, so it must not record
+        // the grade reserved for producing the word from memory.
+        const gradedAs = clampRating(mode, rating);
+        const outcome = fsrsReview(current.priorCard, gradedAs);
+        const cardJson = JSON.stringify(outcome.card);
+
+        await recordReview({
+          entryId: current.entryId,
+          rating: gradedAs,
+          mode,
+          durationMs: Date.now() - startedAt,
+          cardJson,
+        due: outcome.card.due,
+        // Keep the state FSRS returned: a word in a learning step is not the
+        // same as one under review, and forcing 2 discarded that stage.
+        state: outcome.state,
+        correct: correct && gradedAs >= 3,
+      });
+
+        onChange();
+        pushHistory();
+        setIndex((value) => value + 1);
+        setTyped("");
+        setGraded(null);
+        setCopySpelling(false);
+        setStartedAt(Date.now());
+
+        // Hand the next word to a different task. Retrieving the same word
+        // through another route is what makes the schedule transfer to real
+        // use. Only when the learner chose 轮换: a specific mode stays put.
+        if (rotate) {
+          const upcoming = queue[index + 1];
+          // A word with no usable example cannot be asked as a cloze, so the
+          // cycle drops that mode for it rather than rotating into a blank that
+          // cannot be filled.
+          const available = MODE_CYCLE.filter(
+            (candidate) => candidate !== "cloze" || (upcoming ? hasCloze(upcoming) : false),
+          );
+          setMode(nextMode(modeRef.current, available));
+        }
+
+        // Persist the new position so the session can be resumed later.
+        void saveSession({
+          ids: queue.map((item) => item.entryId),
+          answered: index + 1,
+          bookId,
+          scope,
+          mode,
+          rotate,
+          limit: sessionSize,
+          updatedAt: Date.now(),
+        });
+      } finally {
+        committing.current = false;
+      }
+    },
+    [
+      current,
+      mode,
+      rotate,
+      startedAt,
+      onChange,
+      queue,
+      index,
+      bookId,
+      scope,
+      sessionSize,
+      pushHistory,
+    ],
+  );
+
+  /**
+   * Show that the answer landed, then move on.
+   *
+   * Advancing the instant the answer is right left the learner with no
+   * confirmation at all: the word simply vanished. The short pause is a
+   * deliberate cost — long enough to see the green and hear the click, short
+   * enough that a fast session still flows.
+   */
+  const celebrateThenAdvance = useCallback(() => {
+    if (!current || advancing.current) return;
+    advancing.current = true;
+    setFlash(true);
+    playSound("success");
+
+    window.setTimeout(() => {
+      advancing.current = false;
+      setFlash(false);
+      void finish(true, 3);
+    }, CORRECT_FLASH_MS);
+  }, [current, finish]);
+
   const submitTyped = useCallback(() => {
-    if (!current || graded) return;
+    if (!current || graded || advancing.current) return;
     // The headword, plus any alternative the gloss lists.
     const key = answerKey(typed);
     const correct = acceptedSpellings(current.word, current.meaning).some(
       (spelling) => answerKey(spelling) === key,
     );
+
+    if (correct) {
+      // Speak the word after a correct submission in spelling mode.
+      if (mode === "spelling" && autoSpeak) {
+        void pronounceCurrent(current.word);
+      }
+      // A right answer is confirmed briefly, then recorded and advanced. The
+      // learner just proved they know it, so asking them to grade it was a
+      // pointless tap — but it should still be obvious that it was accepted.
+      celebrateThenAdvance();
+      return;
+    }
+
     setGraded({
-      correct,
-      marks: correct ? [] : markLetters(typed, current.word),
+      correct: false,
+      marks: markLetters(typed, current.word),
       expected: current.word,
       revealed: false,
     });
-
-    if (correct) {
-      playSound("success");
-    }
-
-    // Speak the word after correct submission in spelling mode
-    if (correct && mode === "spelling" && autoSpeak) {
-      void pronounceCurrent(current.word);
-    }
-  }, [current, typed, graded, mode, autoSpeak, pronounceCurrent]);
+    playSound("key");
+  }, [
+    current,
+    typed,
+    graded,
+    mode,
+    autoSpeak,
+    pronounceCurrent,
+    celebrateThenAdvance,
+  ]);
 
   /**
    * Reveal the answer, then require the learner to copy it once.
@@ -593,29 +794,25 @@ export default function PracticePage({
   /** Pick one of the multiple-choice options. */
   const pickChoice = useCallback(
     (choice: Choice) => {
-      if (!current || graded) return;
+      if (!current || graded || advancing.current) return;
+
+      if (choice.correct) {
+        // Picking the right gloss is a right answer; confirm it briefly, then
+        // record it and move on rather than asking for a grade underneath it.
+        celebrateThenAdvance();
+        return;
+      }
+
       setGraded({
-        correct: choice.correct,
+        correct: false,
         marks: [],
         expected: current.word,
         revealed: false,
         picked: choice.entryId,
       });
-      if (choice.correct) {
-        playSound("success");
-      }
     },
-    [current, graded],
+    [current, graded, celebrateThenAdvance],
   );
-
-  /** Remember where the learner is, before stepping away from it. */
-  const pushHistory = useCallback(() => {
-    setHistory((past) => [
-      // A cap keeps a long session from growing without bound.
-      ...past.slice(-49),
-      { index, typed, graded, copySpelling },
-    ]);
-  }, [index, typed, graded, copySpelling]);
 
   /**
    * Step back to the previous word.
@@ -625,7 +822,6 @@ export default function PracticePage({
    */
   const goBack = useCallback(() => {
     if (history.length === 0) return;
-
     const past = history[history.length - 1];
     setHistory((list) => list.slice(0, -1));
     setIndex(past.index);
@@ -640,10 +836,11 @@ export default function PracticePage({
       bookId,
       scope,
       mode,
+      rotate,
       limit: sessionSize,
       updatedAt: Date.now(),
     });
-  }, [history, queue, bookId, scope, mode, sessionSize]);
+  }, [history, queue, bookId, scope, mode, rotate, sessionSize]);
 
   /**
    * Record the review and move on.
@@ -676,58 +873,18 @@ export default function PracticePage({
    * the backend, which stores it. That keeps the algorithm in one place and
    * makes it testable without a database.
    */
+  /**
+   * Rate a word that was wrong or revealed.
+   *
+   * Only those two cases reach the rating row now; a correct answer is recorded
+   * and advanced straight away by `finish`.
+   */
   const commit = useCallback(
     async (rating: Rating) => {
       if (!current || !graded) return;
-
-      const outcome = fsrsReview(current.priorCard, rating);
-      const cardJson = JSON.stringify(outcome.card);
-
-      await recordReview({
-        entryId: current.entryId,
-        rating,
-        mode,
-        durationMs: Date.now() - startedAt,
-        cardJson,
-        due: outcome.card.due,
-        // Keep the state FSRS returned: a word in a learning step is not the
-        // same as one under review, and forcing 2 discarded that stage.
-        state: outcome.state,
-        correct: graded.correct && rating >= 3,
-      });
-
-      onChange();
-      pushHistory();
-      setIndex((value) => value + 1);
-      setTyped("");
-      setGraded(null);
-      setCopySpelling(false);
-      setStartedAt(Date.now());
-
-      // Persist the new position so the session can be resumed later.
-      void saveSession({
-        ids: queue.map((item) => item.entryId),
-        answered: index + 1,
-        bookId,
-        scope,
-        mode,
-        limit: sessionSize,
-        updatedAt: Date.now(),
-      });
+      await finish(graded.correct, rating);
     },
-    [
-      current,
-      graded,
-      mode,
-      startedAt,
-      onChange,
-      queue,
-      index,
-      bookId,
-      scope,
-      sessionSize,
-      pushHistory,
-    ],
+    [current, graded, finish],
   );
 
   /** Move to the next word without grading the current one. */
@@ -744,10 +901,25 @@ export default function PracticePage({
       bookId,
       scope,
       mode,
+      rotate,
       limit: sessionSize,
       updatedAt: Date.now(),
     });
-  }, [queue, index, bookId, scope, mode, sessionSize, pushHistory]);
+  }, [queue, index, bookId, scope, mode, rotate, sessionSize, pushHistory]);
+
+  /**
+   * Mark the current word as already known and move on.
+   *
+   * No review is recorded: the learner is telling us they never needed this
+   * word, and writing a review would teach FSRS a schedule for a card that
+   * should not exist.
+   */
+  const markCurrentKnown = useCallback(async () => {
+    if (!current) return;
+    await markKnown(current.entryId, true);
+    notify(`「${current.word}」已标记为认识`);
+    skip();
+  }, [current, notify, skip]);
 
   /** Toggle the current word in the notebook. */
   const toggleNotebook = useCallback(
@@ -829,8 +1001,12 @@ export default function PracticePage({
       // pick an option also record how well it was remembered, so the learner
       // never has to reach for the mouse.
       if (graded && !copySpelling && /^[1-4]$/.test(event.key)) {
+        const pressed = Number(event.key) as Rating;
+        // A mode that does not offer this grade must ignore the key rather
+        // than record something it never showed.
+        if (!GRADES_AFTER_FAILURE.includes(pressed)) return;
         event.preventDefault();
-        void commit(Number(event.key) as Rating);
+        void commit(pressed);
         return;
       }
 
@@ -850,11 +1026,25 @@ export default function PracticePage({
         return;
       }
 
-      // F1, F2 and F3 switch between the three practice modes.
-      if (event.key === "F1" || event.key === "F2" || event.key === "F3") {
+      // F1 to F4 switch between the four practice modes.
+      if (
+        event.key === "F1" ||
+        event.key === "F2" ||
+        event.key === "F3" ||
+        event.key === "F4"
+      ) {
         event.preventDefault();
         const next: StudyMode =
-          event.key === "F1" ? "spelling" : event.key === "F2" ? "choice" : "dictation";
+          event.key === "F1"
+            ? "spelling"
+            : event.key === "F2"
+              ? "choice"
+              : event.key === "F3"
+                ? "dictation"
+                : "cloze";
+        // Picking a mode explicitly means this session is that mode; it must
+        // not keep rotating underneath.
+        setRotate(false);
         setMode(next);
       }
     };
@@ -987,13 +1177,25 @@ export default function PracticePage({
         </select>
         <select
           className="input"
-          value={mode}
-          onChange={(event) => setMode(event.target.value as StudyMode)}
+          value={rotate ? "rotate" : mode}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (next === "rotate") {
+              // Keep the current question type as the starting point of the
+              // cycle instead of jumping to a different question immediately.
+              setRotate(true);
+              return;
+            }
+            setRotate(false);
+            setMode(next as StudyMode);
+          }}
           aria-label="模式"
         >
           <option value="spelling">拼写</option>
           <option value="choice">词义选择</option>
           <option value="dictation">听写</option>
+          <option value="cloze">例句填空</option>
+          <option value="rotate">轮换（四种交替）</option>
         </select>
         <select
           className="input"
@@ -1132,8 +1334,8 @@ export default function PracticePage({
             <dl className="shortcut-help__list">
               {[
                 ["Enter", "判定；显示答案后按 Enter 完成抄写"],
-                ["1 – 4", "选择题选选项；显示答案后评分（忘记 / 困难 / 记得 / 简单）"],
-                ["F1 / F2 / F3", "切换 拼写 / 选择 / 听写"],
+                ["1 – 4", "选择题选选项；显示答案后评分（忘了 / 费劲 / 记得 / 秒答）"],
+                ["F1 – F4", "切换 拼写 / 选择 / 听写 / 填空"],
                 ["Ctrl + R", "重听发音"],
                 ["Ctrl + Enter", "跳过这个单词"],
             ["Ctrl + Z", "回到上一个单词，可以再看一遍"],
@@ -1171,7 +1373,13 @@ export default function PracticePage({
                   : choice.entryId === graded.picked
                     ? "choice--wrong"
                     : ""
-                : "";
+                : // While the right answer is being confirmed, the option the
+                  // learner picked turns light green in place. The feedback
+                  // belongs on the thing that was touched, not in a toast
+                  // somewhere else on the screen.
+                  flash && choice.correct
+                  ? "choice--confirmed"
+                  : "";
               return (
                 <button
                   key={choice.entryId}
@@ -1184,7 +1392,7 @@ export default function PracticePage({
                       list refer to the same option. */}
                   <span className="choice__index">{index + 1}</span>
                   <span className="choice__text">{choice.text}</span>
-                  {graded && choice.correct && (
+                  {(graded || flash) && choice.correct && (
                     <span className="choice__mark" aria-label="正确答案">
                       ✓
                     </span>
@@ -1223,7 +1431,10 @@ export default function PracticePage({
               const isWrong = graded && !graded.correct && graded.marks[slotIndex] === false;
               const isRight = graded && !graded.correct && graded.marks[slotIndex] === true;
               const classes = ["slot"];
-              if (isWrong) classes.push("slot--wrong");
+              // On a confirmed right answer the letters themselves go green:
+              // the feedback belongs on what was typed.
+              if (flash) classes.push("slot--right");
+              else if (isWrong) classes.push("slot--wrong");
               else if (isRight) classes.push("slot--right");
               else if (slotIndex === typedLetters.length && !graded) classes.push("slot--active");
               return (
@@ -1236,7 +1447,7 @@ export default function PracticePage({
 
           <input
             ref={inputRef}
-            className="input practice__input"
+            className={`input practice__input${flash ? " practice__input--correct" : ""}`}
             value={typed}
             disabled={Boolean(graded) && !copySpelling}
             onChange={(event) => {
@@ -1252,36 +1463,76 @@ export default function PracticePage({
         </div>
       ) : (
         <div className="practice__stage">
-          <p className="practice__prompt gloss">{current.meaning}</p>
-          <p className="practice__pos">
-            {current.phrase ? "词组" : current.pos}
-            {current.phonetic ? ` · /${current.phonetic}/` : ` · ${current.word.length} 个字母`}
-          </p>
+          {mode === "cloze" && cloze ? (
+            <>
+              {/* The sentence comes from a corpus, so the blank is placed where
+                  the word actually appears, including its inflected form. */}
+              <p className="cloze__sentence">
+                {cloze.before}
+                <span
+                  className={`cloze__blank${flash ? " cloze__blank--correct" : ""}`}
+                  style={{ width: `${blankWidth(cloze.matched)}ch` }}
+                  aria-label="空缺"
+                />
+                {cloze.after}
+              </p>
+              {/* The translation is a reading aid, not the answer: it explains
+                  the sentence without spelling the missing word. */}
+              {current.exampleZh && (
+                <p className="cloze__translation">{current.exampleZh}</p>
+              )}
+              <p className="practice__pos">根据例句填出空缺的单词</p>
+            </>
+          ) : (
+            <>
+              {/* Only about a third of the vocabulary has an example, so the
+                  cloze mode has to fall back. Saying so — above the prompt,
+                  where it reads as a preface — is what stops the fallback from
+                  looking like the mode broke. */}
+              {mode === "cloze" && (
+                <p className="cloze__fallback">这个词还没有例句，先按释义拼写</p>
+              )}
+              <p className="practice__prompt gloss">{current.meaning}</p>
+              <p className="practice__pos">
+                {current.phrase ? "词组" : current.pos}
+                {current.phonetic
+                  ? ` · /${current.phonetic}/`
+                  : ` · ${current.word.length} 个字母`}
+              </p>
+            </>
+          )}
 
-          <div className="practice__slots">
-            {/* One slot per letter, as in the dictation mode: the row must
-                show the length of the word, not of what was typed. */}
-            {Array.from({ length: current.word.replace(/[^a-z]/gi, "").length }).map(
-              (_, slotIndex) => {
-                const char = typedLetters[slotIndex] ?? "";
-                const isWrong = graded && !graded.correct && graded.marks[slotIndex] === false;
-                const isRight = graded && !graded.correct && graded.marks[slotIndex] === true;
-                const classes = ["slot"];
-                if (isWrong) classes.push("slot--wrong");
-                else if (isRight) classes.push("slot--right");
-                else if (slotIndex === typedLetters.length && !graded) classes.push("slot--active");
-                return (
-                  <span key={slotIndex} className={classes.join(" ")}>
-                    {char}
-                  </span>
-                );
-              },
-            )}
-          </div>
+          {/* The sentence already shows where the word goes, and its blank
+              carries the length, so a second row of letter slots would be the
+              same hint twice in two different alignments. */}
+          {mode !== "cloze" && (
+            <div className="practice__slots">
+              {/* One slot per letter, as in the dictation mode: the row must
+                  show the length of the word, not of what was typed. */}
+              {Array.from({ length: current.word.replace(/[^a-z]/gi, "").length }).map(
+                (_, slotIndex) => {
+                  const char = typedLetters[slotIndex] ?? "";
+                  const isWrong = graded && !graded.correct && graded.marks[slotIndex] === false;
+                  const isRight = graded && !graded.correct && graded.marks[slotIndex] === true;
+                  const classes = ["slot"];
+                  // On a confirmed right answer the letters themselves go green.
+                  if (flash) classes.push("slot--right");
+                  else if (isWrong) classes.push("slot--wrong");
+                  else if (isRight) classes.push("slot--right");
+                  else if (slotIndex === typedLetters.length && !graded) classes.push("slot--active");
+                  return (
+                    <span key={slotIndex} className={classes.join(" ")}>
+                      {char}
+                    </span>
+                  );
+                },
+              )}
+            </div>
+          )}
 
           <input
             ref={inputRef}
-            className="input practice__input"
+            className={`input practice__input${flash ? " practice__input--correct" : ""}`}
             value={typed}
             disabled={Boolean(graded) && !copySpelling}
             onChange={(event) => {
@@ -1376,35 +1627,41 @@ export default function PracticePage({
           )}
 
           {current.example && (
-            <p className="review__example">
-              {current.example}
-              {current.exampleZh && <span className="review__example-zh">{current.exampleZh}</span>}
-            </p>
+            <div className="review__example-block">
+              <span className="review__example-label">例句</span>
+              <p className="review__example">
+                {current.example}
+                {current.exampleZh && (
+                  <span className="review__example-zh">{current.exampleZh}</span>
+                )}
+              </p>
+            </div>
           )}
 
           {/*
-            The four FSRS buttons sit right under the answer they are grading,
-            labelled with the interval each one would produce, so the choice
-            has a visible consequence instead of being decoration.
+            The rating row only appears when the answer was wrong or revealed,
+            so it asks the honest question — was it gone, or was it almost
+            there? "记得" and "秒答" are gone: they contradict the evidence.
           */}
           <div className="review__ratings">
             <span className="review__ratings-label">这次记住了吗</span>
             <div className="review__ratings-row">
-              {([1, 2, 3, 4] as Rating[]).map((rating) => (
+              {GRADES_AFTER_FAILURE.map((rating) => (
                 <button
                   key={rating}
                   type="button"
                   className={`grade grade--${rating}`}
                   onClick={() => void commit(rating)}
-                  title={`下次复习：${formatInterval(intervals[rating])}`}
+                  title={`${RATING_HINTS[rating]} · 下次复习：${formatInterval(intervals[rating])}`}
                 >
-                  <span className="grade__name">
-                    {rating === 1 ? "忘记" : rating === 2 ? "困难" : rating === 3 ? "记得" : "简单"}
-                  </span>
+                  <span className="grade__name">{RATING_LABELS[rating]}</span>
                   <span className="grade__interval">{formatInterval(intervals[rating])}</span>
                 </button>
               ))}
             </div>
+            <span className="review__ratings-note">
+              答错了就算「忘了」，差一点算「费劲」
+            </span>
           </div>
 
           <div className="review__tools">
@@ -1414,6 +1671,17 @@ export default function PracticePage({
               onClick={() => void toggleNotebook(current.entryId)}
             >
               {notebookIds.has(current.entryId) ? "移出生词本" : "加入生词本"}
+            </button>
+            {/* A word the learner already owns should leave the queue rather
+                than be answered four times to prove it. Marking is reversible
+                from the statistics page. */}
+            <button
+              type="button"
+              className="button button--small button--ghost"
+              onClick={() => void markCurrentKnown()}
+              title="不再出现这个词，可在统计页取消"
+            >
+              已认识
             </button>
           </div>
         </div>

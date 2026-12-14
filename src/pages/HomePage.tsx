@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { BookWithStats } from "../lib/api";
-import type { DashboardStats, StudyMode, StudyScope } from "../lib/types";
+import type { DashboardStats, StudyMethod, StudyScope } from "../lib/types";
 import { weekDayLabels } from "../lib/week";
 
 /** A short line of encouragement shown under the plan. */
@@ -32,11 +32,13 @@ const QUOTES: Array<{ en: string; zh: string }> = [
   },
 ];
 
-/** The three practice modes offered on the plan card. */
-const MODES: Array<{ id: StudyMode; label: string }> = [
+/** The practice methods offered on the plan card. */
+const MODES: Array<{ id: StudyMethod; label: string }> = [
   { id: "spelling", label: "拼写" },
   { id: "choice", label: "选择" },
   { id: "dictation", label: "听写" },
+  { id: "cloze", label: "填空" },
+  { id: "rotate", label: "轮换" },
 ];
 
 const SCOPES: Array<{ id: StudyScope; label: string }> = [
@@ -48,13 +50,15 @@ const SCOPES: Array<{ id: StudyScope; label: string }> = [
 interface HomePageProps {
   stats: DashboardStats;
   books: BookWithStats[];
-  onStart: (mode: StudyMode, scope: StudyScope) => void;
+  onStart: (method: StudyMethod, scope: StudyScope) => void;
   /** Resume the unfinished session, when there is one. */
   onContinue?: () => void;
   /** How many words remain in the unfinished session. */
   pendingRemaining?: number;
   /** The learner's daily goal, used for the progress readout. */
   dailyGoal?: number;
+  /** Start a review of the words that are already due. */
+  onReview?: () => void;
 }
 
 /** The learner's home page: today's plan, progress and the weekly chart. */
@@ -65,8 +69,9 @@ export default function HomePage({
   onContinue,
   pendingRemaining = 0,
   dailyGoal = 20,
+  onReview,
 }: HomePageProps) {
-  const [mode, setMode] = useState<StudyMode>("spelling");
+  const [method, setMethod] = useState<StudyMethod>("spelling");
   const [scope, setScope] = useState<StudyScope>("mix");
 
   const quote = useMemo(() => QUOTES[new Date().getDate() % QUOTES.length], []);
@@ -95,7 +100,7 @@ export default function HomePage({
             <button
               type="button"
               className="button button--primary button--large"
-              onClick={() => onStart(mode, scope)}
+              onClick={() => onStart(method, scope)}
             >
               开始学习
             </button>
@@ -114,8 +119,8 @@ export default function HomePage({
                 <button
                   key={item.id}
                   type="button"
-                  className={`mode-pill ${mode === item.id ? "mode-pill--active" : ""}`}
-                  onClick={() => setMode(item.id)}
+                  className={`mode-pill ${method === item.id ? "mode-pill--active" : ""}`}
+                  onClick={() => setMethod(item.id)}
                 >
                   {item.label}
                 </button>
@@ -139,7 +144,20 @@ export default function HomePage({
         <div className="plan__side">
           <div className="plan__side-row">
             <span className="stat__label">今日新词</span>
-            <span className="plan__due">待复习 {stats.dueCount}</span>
+            {/* The due count is the review it describes: clicking it starts
+                that review instead of leaving the number as decoration. */}
+            {onReview && stats.dueCount > 0 ? (
+              <button
+                type="button"
+                className="plan__due plan__due--action"
+                onClick={onReview}
+                title="直接复习到期的单词"
+              >
+                待复习 {stats.dueCount}
+              </button>
+            ) : (
+              <span className="plan__due">待复习 {stats.dueCount}</span>
+            )}
           </div>
           <div className="plan__count">
             <span className="plan__count-value">{stats.todayNew}</span>

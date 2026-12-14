@@ -42,6 +42,8 @@ vi.mock("./lib/api", () => ({
   buildSession: (...args: unknown[]) => buildSessionMock(...args),
   fetchCards: vi.fn().mockResolvedValue({}),
   fetchSetting: vi.fn().mockResolvedValue(null),
+  fetchKnownWords: vi.fn().mockResolvedValue([]),
+  markKnown: vi.fn().mockResolvedValue(undefined),
   saveSetting: vi.fn().mockResolvedValue(undefined),
   recordReview: vi.fn().mockResolvedValue({}),
   removeFromNotebook: vi.fn().mockResolvedValue(undefined),

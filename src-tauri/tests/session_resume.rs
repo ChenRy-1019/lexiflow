@@ -50,6 +50,7 @@ fn sample_session(answered: usize) -> PendingSession {
         book_id: "cet4".into(),
         scope: "mix".into(),
         mode: "spelling".into(),
+        rotate: false,
         limit: 20,
         updated_at: 1_700_000_000_000,
     }

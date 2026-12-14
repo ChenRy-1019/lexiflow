@@ -38,11 +38,9 @@ export default function TitleBar({ title }: { title: string }) {
   };
 
   return (
-    <div className="titlebar" data-tauri-drag-region>
-      <div className="titlebar__brand">
-        <span className="titlebar__mark">词</span>
-        <span className="titlebar__title">{title}</span>
-      </div>
+    <div className="titlebar" data-tauri-drag-region aria-label={title}>
+      {/* No product name here: the sidebar already carries the mark, and
+          repeating it in the window chrome read as two logos for one app. */}
       <div className="titlebar__spacer" data-tauri-drag-region />
       <div className="titlebar__buttons">
         <button type="button" className="titlebar__button" onClick={minimise} aria-label="最小化">

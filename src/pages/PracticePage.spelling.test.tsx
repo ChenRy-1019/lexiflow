@@ -87,17 +87,29 @@ async function typeAnswer(answer: string) {
   await act(async () => {
     submit?.click();
   });
+  // The correct-answer confirmation holds the word on screen for ~450ms
+  // before the review is recorded and the session advances.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await new Promise((resolve) => setTimeout(resolve, 700));
   });
 
   return { host, root, act };
 }
 
 describe("grading a headword with variant markers", () => {
+  // A correct answer no longer shows an "答对了" panel: it is recorded and the
+  // session moves on immediately. What the test has to prove is unchanged —
+  // both spellings are accepted — so it asserts on what was recorded.
   it("accepts the plain spelling", async () => {
-    const { host, root, act } = await typeAnswer("honour");
-    expect(host.textContent).toContain("答对了");
+    const { recordReview } = await import("../lib/api");
+    vi.mocked(recordReview).mockClear();
+    const { root, act } = await typeAnswer("honour");
+
+    expect(recordReview).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(recordReview).mock.calls[0][0]).toMatchObject({
+      rating: 3,
+      correct: true,
+    });
 
     await act(async () => {
       root.unmount();
@@ -105,8 +117,15 @@ describe("grading a headword with variant markers", () => {
   });
 
   it("accepts the alternative spelling", async () => {
-    const { host, root, act } = await typeAnswer("honor");
-    expect(host.textContent).toContain("答对了");
+    const { recordReview } = await import("../lib/api");
+    vi.mocked(recordReview).mockClear();
+    const { root, act } = await typeAnswer("honor");
+
+    expect(recordReview).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(recordReview).mock.calls[0][0]).toMatchObject({
+      rating: 3,
+      correct: true,
+    });
 
     await act(async () => {
       root.unmount();

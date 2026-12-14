@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 
 import {
+  addToNotebook,
   deleteBook,
   fetchBookEntries,
+  removeFromNotebook,
   searchEntries,
   type BookWithStats,
 } from "../lib/api";
@@ -21,6 +23,14 @@ const PAGE = 200;
 interface LibraryPageProps {
   books: BookWithStats[];
   onStart: (bookId: string) => void;
+  /**
+   * Practise one specific word, straight from the search results.
+   *
+   * Looking a word up and then having to find its book, open the start dialog
+   * and pick a size is enough friction that the lookup rarely turns into
+   * practice. This is the one-click path.
+   */
+  onStudyWord?: (entryId: string) => void;
   /** Reload the book list after an import or a delete. */
   onRefresh: () => void;
   notify: (message: string) => void;
@@ -30,6 +40,7 @@ interface LibraryPageProps {
 export default function LibraryPage({
   books,
   onStart,
+  onStudyWord,
   onRefresh,
   notify,
 }: LibraryPageProps) {
@@ -38,6 +49,8 @@ export default function LibraryPage({
   const [openBook, setOpenBook] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [searchHits, setSearchHits] = useState<Entry[] | null>(null);
+  /** Words saved from the search results during this visit. */
+  const [saved, setSaved] = useState<Set<string>>(() => new Set());
   const [importOpen, setImportOpen] = useState(false);
   /** Filter text applied to the open book. */
   const [bookQuery, setBookQuery] = useState("");
@@ -67,6 +80,28 @@ export default function LibraryPage({
     }
     const hits = await searchEntries(value.trim());
     setSearchHits(hits);
+  };
+
+  /**
+   * Save a word to the notebook, or take it back out.
+   *
+   * Toggling keeps the button honest: a word saved by mistake would otherwise
+   * need a trip to the notebook page to undo.
+   */
+  const toggleSaved = async (entry: Entry) => {
+    const alreadySaved = saved.has(entry.id);
+    if (alreadySaved) {
+      await removeFromNotebook(entry.id);
+    } else {
+      await addToNotebook(entry.id);
+    }
+    setSaved((previous) => {
+      const next = new Set(previous);
+      if (alreadySaved) next.delete(entry.id);
+      else next.add(entry.id);
+      return next;
+    });
+    notify(alreadySaved ? `已从生词本移除「${entry.word}」` : `已加入生词本「${entry.word}」`);
   };
 
   /** Open a wordbook and load its entries. */
@@ -160,12 +195,12 @@ export default function LibraryPage({
                       {entry.word}
                     </span>
                     {entry.phonetic && (
-                      <span className="word" style={{ fontSize: 11, color: "var(--ink-faint)", marginLeft: 8 }}>
+                      <span className="word" style={{ fontSize: 11, color: "var(--text-tertiary)", marginLeft: 8 }}>
                         /{entry.phonetic}/
                       </span>
                     )}
                   </div>
-                  <div className="gloss" style={{ flex: 1, color: "var(--ink-muted)" }}>
+                  <div className="gloss" style={{ flex: 1, color: "var(--text-secondary)" }}>
                     {entry.meaning}
                   </div>
                   {entry.etymology && (
@@ -177,7 +212,7 @@ export default function LibraryPage({
               ))}
               {shown.length === 0 && (
                 <div className="list__row">
-                  <span className="gloss" style={{ color: "var(--ink-faint)" }}>
+                  <span className="gloss" style={{ color: "var(--text-tertiary)" }}>
                     没有匹配「{bookQuery}」的单词。
                   </span>
                 </div>
@@ -185,7 +220,7 @@ export default function LibraryPage({
 
               {shown.length > visible && (
                 <div className="list__row">
-                  <span className="gloss" style={{ color: "var(--ink-faint)" }}>
+                  <span className="gloss" style={{ color: "var(--text-tertiary)" }}>
                     已显示 {visible.toLocaleString()} 条，共 {shown.length.toLocaleString()} 条
                     —— 继续往下滚动可加载更多
                   </span>
@@ -241,15 +276,31 @@ export default function LibraryPage({
                   <span className="word" style={{ width: 190, fontSize: 15 }}>
                     {entry.word}
                   </span>
-                  <span className="gloss" style={{ flex: 1, color: "var(--ink-muted)" }}>
+                  <span className="gloss" style={{ flex: 1, color: "var(--text-secondary)" }}>
                     {entry.meaning}
                   </span>
                   {entry.etymology && <span className="chip chip--outline">{entry.etymology}</span>}
+                  <button
+                    type="button"
+                    className="button button--small button--ghost"
+                    onClick={() => void toggleSaved(entry)}
+                  >
+                    {saved.has(entry.id) ? "已在生词本" : "加入生词本"}
+                  </button>
+                  {onStudyWord && (
+                    <button
+                      type="button"
+                      className="button button--small"
+                      onClick={() => onStudyWord(entry.id)}
+                    >
+                      学这个词
+                    </button>
+                  )}
                 </div>
               ))}
               {searchHits.length === 0 && (
                 <div className="list__row">
-                  <span className="gloss" style={{ color: "var(--ink-faint)" }}>
+                  <span className="gloss" style={{ color: "var(--text-tertiary)" }}>
                     没有找到匹配的单词。
                   </span>
                 </div>
@@ -269,7 +320,7 @@ export default function LibraryPage({
                 <span className="chip chip--outline">{book.short}</span>
                 <span>{book.category}</span>
               </div>
-              <p className="gloss" style={{ margin: 0, fontSize: 12, color: "var(--ink-faint)" }}>
+              <p className="gloss" style={{ margin: 0, fontSize: 12, color: "var(--text-tertiary)" }}>
                 {book.description}
               </p>
               <div className="book__progress">

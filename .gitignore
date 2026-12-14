@@ -6,6 +6,8 @@ src-tauri/gen/
 # Upstream datasets and the generated lexicon are not committed.
 data/_upstream/
 data/lexicon.json
+# Generated from the Tatoeba corpus by scripts/build-examples.py.
+data/examples.json
 
 # Build output for distribution.
 release/
@@ -14,3 +16,6 @@ release/
 .DS_Store
 .idea/
 .vscode/
+
+# Scratch space used while running cargo/vitest in a sandboxed shell.
+.tmp/

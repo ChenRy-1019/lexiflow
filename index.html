@@ -4,6 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>LexiFlow · 词汇流</title>
+    <script>
+      // Apply the saved theme before the first paint. The preference lives in
+      // the database as well, but that is only reachable after the window has
+      // loaded, and a white flash on every launch would be worse than reading
+      // a slightly stale value from here.
+      try {
+        var theme = localStorage.getItem("lexiflow.theme");
+        if (theme === "dark" || theme === "light") {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch (error) {
+        /* Storage disabled: the default theme still works. */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -12,35 +12,47 @@
  */
 
 :root {
-  /* Core */
-  --black: #1a1a1a;
-  --white: #ffffff;
-  --blue: #2c3e50;
-  --blue-hover: #1a252f;
-  --blue-soft: #f0f4f8;
+  /* Core
+   *
+   * Neumorphism: one monochromatic family, and depth from shadow rather than
+   * from contrast.
+   *
+   * The first pass used a warm stone base with a teal accent and read as
+   * muddy — beige is yellow-leaning, teal is blue-leaning, and the two fight
+   * each other on the same screen. This is the cooler, cleaner take: a
+   * blue-grey base whose shadows can carry the same hue, and an indigo accent
+   * that belongs to the same temperature.
+   */
+  --black: #2b3138;
+  --white: #f4f7fb;
+  --blue: #3a6ea5;
+  --blue-hover: #2f5a87;
+  --blue-soft: #e3ebf4;
 
-  /* Greys */
-  --gray-50: #fafafa;
-  --gray-100: #f5f5f5;
-  --gray-200: #e8e8e8;
-  --gray-300: #d4d4d4;
-  --gray-400: #a3a3a3;
-  --gray-500: #737373;
-  --gray-600: #525252;
-  --gray-700: #404040;
+  /* Greys, cool */
+  --gray-50: #d9e1ec;
+  --gray-100: #d2dae6;
+  --gray-200: #cfd6e0;
+  --gray-300: #b9c2cf;
+  --gray-400: #8b95a3;
+  --gray-500: #6b7583;
+  --gray-600: #4d5764;
+  --gray-700: #343d48;
 
   /* Semantic */
-  --green: #4a7c59;
-  --green-soft: #f0f7f4;
-  --red: #c0392b;
-  --red-soft: #fdf2f2;
-  --yellow: #9a7314;
-  --yellow-soft: #fdf8ec;
+  --green: #2f7d5c;
+  --green-soft: #e3ece7;
+  --red: #b34a3f;
+  --red-soft: #f0e6e4;
+  --yellow: #8a6a24;
+  --yellow-soft: #f0ebdd;
 
   /* Surfaces */
   --surface: var(--white);
   --surface-alt: var(--gray-50);
-  --border: var(--gray-200);
+  /* Neumorphism does not use outlines; a hairline is kept only so focus rings
+     and table edges still have something to sit on. */
+  --border: rgba(43, 49, 56, 0.07);
 
   /* Type */
   --text-primary: var(--black);
@@ -48,15 +60,31 @@
   --text-tertiary: var(--gray-400);
 
   /* Radii */
-  --radius-sm: 8px;
-  --radius: 12px;
-  --radius-lg: 16px;
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 22px;
   --radius-full: 9999px;
 
-  /* Shadows */
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
+  /* Shadows: the depth language.
+   *
+   * Every raised element gets two shadows — a dark one below right and a light
+   * one above left — as if lit from the top-left. Sunken elements (inputs,
+   * tracks, pressed buttons) get the same pair inset. The dark shadow is tinted
+   * with the base colour rather than black, which is what stops the effect from
+   * looking like dirt. */
+  --shadow-raised: 9px 9px 18px rgba(146, 163, 190, 0.72),
+    -9px -9px 18px rgba(255, 255, 255, 1);
+  --shadow-raised-sm: 5px 5px 11px rgba(146, 163, 190, 0.62),
+    -5px -5px 11px rgba(255, 255, 255, 1);
+  --shadow-sunken: inset 5px 5px 11px rgba(146, 163, 190, 0.72),
+    inset -5px -5px 11px rgba(255, 255, 255, 1);
+  --shadow-sunken-sm: inset 3px 3px 7px rgba(146, 163, 190, 0.66),
+    inset -3px -3px 7px rgba(255, 255, 255, 0.98);
+
+  --shadow-sm: var(--shadow-raised-sm);
+  --shadow: var(--shadow-raised);
+  --shadow-lg: 18px 18px 42px rgba(120, 136, 160, 0.42),
+    -12px -12px 34px rgba(255, 255, 255, 0.95);
 
   /* Typefaces */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei UI",
@@ -68,6 +96,60 @@
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --duration-fast: 150ms;
   --duration-normal: 250ms;
+}
+
+/*
+ * Dark theme.
+ *
+ * Only the palette is overridden: every surface, border and text colour in the
+ * file is expressed through `--surface`, `--border` and `--text-*`, which read
+ * the palette at use time. Re-declaring the semantic tokens here would work
+ * too, but it doubles the number of places a new colour has to be added.
+ *
+ * The greys are inverted rather than dimmed — `--gray-50` is the lightest
+ * surface in the light theme, so in dark it becomes the deepest. That keeps
+ * every rule that says "50 is background, 700 is text" correct without edits.
+ */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --black: #e8ecf2;
+  --white: #2b3037;
+
+  --blue: #7ea9dd;
+  --blue-hover: #9cc0ea;
+  --blue-soft: #1e2a36;
+
+  --gray-50: #1a1d21;
+  --gray-100: #1f2328;
+  --gray-200: #2c323a;
+  --gray-300: #39414b;
+  --gray-400: #8d97a4;
+  --gray-500: #aab3c0;
+  --gray-600: #cad1da;
+  --gray-700: #e2e7ed;
+
+  --green: #63b48c;
+  --green-soft: #1b2a22;
+  --red: #dc8279;
+  --red-soft: #2b1c1a;
+  --yellow: #d3b06a;
+  --yellow-soft: #2a2318;
+
+  /* On a dark canvas the highlight carries the extrusion: a black shadow has
+     nothing darker to fall on, so the lit edge has to be strong enough to see. */
+  --shadow-raised: 9px 9px 20px rgba(0, 0, 0, 0.8),
+    -9px -9px 20px rgba(255, 255, 255, 0.08);
+  --shadow-raised-sm: 5px 5px 12px rgba(0, 0, 0, 0.72),
+    -5px -5px 12px rgba(255, 255, 255, 0.07);
+  --shadow-sunken: inset 5px 5px 12px rgba(0, 0, 0, 0.78),
+    inset -5px -5px 12px rgba(255, 255, 255, 0.065);
+  --shadow-sunken-sm: inset 3px 3px 7px rgba(0, 0, 0, 0.72),
+    inset -3px -3px 7px rgba(255, 255, 255, 0.055);
+  --shadow-lg: 20px 20px 46px rgba(0, 0, 0, 0.82),
+    -12px -12px 32px rgba(255, 255, 255, 0.055);
+
+  --border: rgba(255, 255, 255, 0.05);
 }
 
 /* ------------------------------------------------------------------ base */
@@ -366,42 +448,21 @@ select {
 
 /* -------------------------------------------------------------- titlebar */
 
+/* Just the drag handle and the window buttons: the product mark lives in the
+   sidebar, and repeating it here made the window look like it had two logos.
+   No background or border, so the strip does not read as an empty band. */
 .titlebar {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
+  height: 34px;
   padding-left: 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: transparent;
+  border-bottom: none;
   flex-shrink: 0;
   user-select: none;
 }
 
-.titlebar__brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  -webkit-app-region: no-drag;
-}
-
-.titlebar__mark {
-  display: grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border-radius: 6px;
-  background: var(--blue);
-  color: var(--white);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.titlebar__title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
 
 .titlebar__spacer {
   flex: 1;
@@ -651,6 +712,14 @@ select {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+/* Explanatory line under a control, when the label alone does not explain
+   what the choice changes. */
+.field__hint {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
 }
 
 .input {
@@ -1192,6 +1261,14 @@ select {
   color: var(--text-secondary);
   margin: 0;
   text-transform: uppercase;
+}
+
+/* One line describing what the selected method does. */
+.start-dialog__hint {
+  margin: 7px 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  min-height: 17px;
 }
 
 .start-dialog__summary {
@@ -2014,6 +2091,42 @@ select {
   color: var(--text-primary);
 }
 
+/* A corpus sentence with the target word removed.
+ *
+ * The sentence and its translation are separate blocks, so they only share an
+ * axis if each one is centred inside the stage. Left as `max-width` blocks they
+ * hugged the left edge and every line had a different centre, which made the
+ * group look ragged even though the text itself was centred.
+ */
+.cloze__sentence {
+  margin: 0 auto 8px;
+  max-width: 44ch;
+  font-size: 20px;
+  line-height: 1.7;
+  text-align: center;
+  color: var(--text-primary);
+}
+
+.cloze__blank {
+  display: inline-block;
+  height: 1em;
+  /* No horizontal margin: the sentence supplies its own spaces, and a margin
+     here pushed a following full stop away from the blank ("moved ___ ."). */
+  margin: 0;
+  border-bottom: 2px solid var(--blue);
+  vertical-align: baseline;
+  border-radius: 1px;
+}
+
+.cloze__translation {
+  margin: 0 auto 16px;
+  max-width: 44ch;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
 .practice__pos {
   font-size: 14px;
   font-style: italic;
@@ -2273,11 +2386,25 @@ select {
   border-radius: var(--radius-sm);
 }
 
+.review__example-block {
+  margin-bottom: 20px;
+}
+
+/* Names the block: a sentence appearing under the answer without a caption
+   reads like part of the definition. */
+.review__example-label {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+  margin-bottom: 3px;
+}
+
 .review__example {
   font-size: 14px;
   color: var(--text-primary);
   line-height: 1.7;
-  margin: 0 0 20px;
+  margin: 0;
 }
 
 .review__example-zh {
@@ -2299,9 +2426,22 @@ select {
   margin-bottom: 8px;
 }
 
+/* Explains why a mode offers fewer grades than another. */
+.review__ratings-note {
+  display: block;
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
 .review__ratings-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* One track per grade, with a sensible maximum: two grades should not stretch
+     into two enormous slabs, and four should still fit the stage. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 200px);
+  justify-content: center;
   gap: 8px;
 }
 
@@ -2816,6 +2956,124 @@ select {
   min-height: 16px;
 }
 
+/* Placeholder inside a statistics card when the list is empty. */
+.stats__empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+/* The activity grid: one column per week, one row per weekday.
+   The grid stretches to the card width and the columns share it evenly, so the
+   block reads as a designed panel instead of a small stamp in the corner. */
+.heatmap-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.heatmap {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: 100%;
+  height: 210px;
+}
+
+.heatmap__cell {
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--gray-100);
+}
+
+.heatmap__cell--blank {
+  background: transparent;
+}
+
+.heatmap__cell--l0 {
+  background: var(--gray-100);
+}
+
+.heatmap__cell--l1 {
+  background: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+
+.heatmap__cell--l2 {
+  background: color-mix(in srgb, var(--blue) 42%, transparent);
+}
+
+.heatmap__cell--l3 {
+  background: color-mix(in srgb, var(--blue) 66%, transparent);
+}
+
+.heatmap__cell--l4 {
+  background: var(--blue);
+}
+
+.heatmap__legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.heatmap__legend .heatmap__cell {
+  width: 10px;
+  height: 10px;
+}
+
+/* The repair list: words that keep being forgotten. */
+.leeches {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.leech {
+  display: grid;
+  /* Fixed first column: each row is its own grid, so an auto column would
+     start every meaning at a different x and the list would look ragged. */
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle, var(--border));
+  font-size: 13px;
+}
+
+.leech:last-child {
+  border-bottom: none;
+}
+
+.leech__word {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.leech__meaning {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.leech__count {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* --- time invested -------------------------------------------------- */
 .stats__time {
   display: flex;
@@ -2997,3 +3255,442 @@ select {
   white-space: nowrap;
 }
 
+
+/* =========================================================== neumorphism
+ *
+ * The depth language, applied on top of the existing components.
+ *
+ * Neumorphism replaces outlines with a pair of shadows: a dark one below right
+ * and a light one above left. Anything raised gets the outer pair, anything
+ * pressed or hollow gets the same pair inset. The rules live here rather than
+ * being folded into each component so the treatment stays consistent — a card
+ * that forgot its shadow would read as a flat rectangle among extruded ones.
+ *
+ * Deliberately left flat: dense lists, table rows and the activity grid. Two
+ * hundred small shadows is noise, not depth.
+ */
+
+body {
+  background: var(--gray-50);
+}
+
+/* Raised surfaces --------------------------------------------------------- */
+.card,
+.modal,
+.toast,
+.start-dialog,
+.book,
+.choice,
+.list__row:hover,
+.review__card {
+  border-color: transparent;
+  box-shadow: var(--shadow-raised);
+}
+
+/* A tile lifts slightly when pointed at, which is the only hover affordance
+   available once the outline is gone. */
+.book:hover,
+.choice:hover:not(:disabled) {
+  box-shadow: var(--shadow-raised), 0 0 0 1px color-mix(in srgb, var(--blue) 22%, transparent);
+}
+
+.book:active,
+.choice:active:not(:disabled) {
+  box-shadow: var(--shadow-sunken);
+}
+
+/* Buttons ---------------------------------------------------------------- */
+.button {
+  border-color: transparent;
+  box-shadow: var(--shadow-raised-sm);
+  color: var(--text-primary);
+  background: var(--surface);
+}
+
+.button:hover:not(:disabled) {
+  color: var(--blue);
+}
+
+.button:active:not(:disabled) {
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+.button--primary {
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: var(--shadow-raised-sm), 0 0 0 1px color-mix(in srgb, var(--blue) 30%, transparent);
+}
+
+.button--primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+  color: #ffffff;
+}
+
+.button--ghost {
+  background: var(--surface);
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+.button:disabled {
+  box-shadow: none;
+  opacity: 0.45;
+}
+
+/* Hollow controls -------------------------------------------------------- */
+.input,
+select.input,
+.search__input,
+.practice__input,
+.slot,
+.segmented {
+  border-color: transparent;
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+.input:focus,
+select.input:focus,
+.search__input:focus,
+.practice__input:focus {
+  box-shadow: var(--shadow-sunken), 0 0 0 2px color-mix(in srgb, var(--blue) 35%, transparent);
+}
+
+.segmented__item {
+  border-radius: calc(var(--radius-sm) - 2px);
+}
+
+.segmented__item--active {
+  background: var(--surface);
+  box-shadow: var(--shadow-raised-sm);
+}
+
+.mode-pill--active,
+.icon-button:hover,
+.nav__item--active {
+  box-shadow: var(--shadow-raised-sm);
+}
+
+/* Rating buttons: four extrusions in a row, pressed once chosen. */
+.grade {
+  border-color: transparent;
+  box-shadow: var(--shadow-raised-sm);
+}
+
+.grade:hover:not(:disabled) {
+  box-shadow: var(--shadow-raised);
+}
+
+.grade:active:not(:disabled) {
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+/* Chrome ----------------------------------------------------------------- */
+.titlebar {
+  border-bottom: none;
+  box-shadow: none;
+}
+
+.sidebar {
+  border-right: none;
+  box-shadow: 2px 0 12px rgba(163, 177, 198, 0.3);
+}
+
+:root[data-theme="dark"] .titlebar {
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .sidebar {
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.45);
+}
+
+/* Charts: the track is a groove, the bar is extruded out of it. */
+.bar__track {
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-sunken-sm);
+  border-radius: var(--radius-sm);
+}
+
+.bar__fill {
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 3px rgba(163, 177, 198, 0.5);
+}
+
+/* Flat on purpose -------------------------------------------------------- */
+.list__row,
+.heatmap__cell,
+.chip,
+.leech,
+.stats__badge {
+  box-shadow: none;
+}
+
+/* Focus has to stay obvious without outlines, so it doubles as a ring. */
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Refinements ------------------------------------------------------------- */
+
+/* The plan card is one slab, so its side panel cannot sit on the canvas
+   colour: that read as a second card glued on. Sinking it inside the slab
+   keeps a single material and still separates the numbers. */
+.plan__side {
+  background: var(--surface-alt);
+  border-radius: var(--radius);
+  margin: 14px 14px 14px 0;
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+/* A dark chip among soft ones was the only hard edge on the page. The selected
+   mode is the accent, the same as the primary action. */
+.mode-pill--active {
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: var(--shadow-raised-sm);
+}
+
+/* The chart track is a groove, not a tray: keep it flat so the bars are the
+   only thing that reads as an object. */
+.bar__track {
+  background: transparent;
+  box-shadow: none;
+}
+
+.bar__fill {
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-raised-sm);
+}
+
+/* On a dark canvas the accent has to be light enough to read as a surface, so
+   white text on it drops to ~2.4:1. Dark ink on the light teal stays legible
+   and keeps the same "one lit material" idea. */
+:root[data-theme="dark"] .button--primary,
+:root[data-theme="dark"] .button--primary:hover:not(:disabled),
+:root[data-theme="dark"] .mode-pill--active {
+  color: #0d1a19;
+}
+
+/* The selected segment was dark with light text; on the raised surface it has
+   to flip back to ink or the label disappears into the background. */
+.segmented__item--active {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-raised-sm);
+}
+
+/* Says why a cloze question turned into a spelling question. */
+.cloze__fallback {
+  display: inline-block;
+  margin: 0 auto 12px;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-sunken-sm);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+
+/* The moment a right answer is accepted.
+ *
+ * The feedback sits on the element that was answered — the picked option, the
+ * letter slots, the input — rather than in a floating message elsewhere on
+ * the screen. Green plus the success click, for about half a second. */
+.practice__input--correct {
+  box-shadow: var(--shadow-sunken),
+    0 0 0 2px color-mix(in srgb, var(--green) 55%, transparent) !important;
+}
+
+/* The blank is the cloze mode's "letter slots": on a right answer it is what
+   turns green. */
+.cloze__blank--correct {
+  border-bottom-color: var(--green);
+}
+
+/* ---------------------------------------------------- confirmed answer
+ *
+ * Solid fill was tried for the confirmed option and was too heavy: the row
+ * turned into a dark slab that dominated the screen. The light treatment is
+ * defined further down, next to the revealed-answer state, so the two stay
+ * deliberately consistent.
+ */
+
+/* A correct letter is marked the same way as a correct option: a light fill
+   and green ink. The solid fill made one letter look like a different kind of
+   object from the red one next to it. */
+.slot--right {
+  background: var(--green-soft);
+  border-bottom-color: var(--green);
+  color: var(--green);
+}
+
+/* The light fill would vanish into the dark surface, so the letters get a tint
+   mixed from the accent, same as the choice row. */
+:root[data-theme="dark"] .slot--right {
+  background: color-mix(in srgb, var(--green) 22%, var(--surface));
+  color: var(--green);
+}
+
+.practice__input--correct {
+  box-shadow: var(--shadow-sunken), 0 0 0 3px var(--green) !important;
+}
+
+@keyframes answer-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.025);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* The tick follows the same light treatment as the text. */
+:root[data-theme="dark"] .choice--correct .choice__mark {
+  color: var(--green);
+}
+
+/* -------------------------------------------------- two greens, two jobs
+ *
+ * Confirmed answer  : the option the learner picked, light green, saying
+ *                     "yes, that one" without turning into a heavy block.
+ * Revealed answer   : after a wrong pick, the right option is marked the same
+ *                     way, so the pair (red pick / green answer) is what the
+ *                     learner reads. Both are light; neither is a slab.
+ */
+.choice--confirmed,
+.choice--correct {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green);
+  box-shadow: none;
+  animation: none;
+}
+
+.choice--confirmed {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 26%, transparent);
+  animation: answer-pop 320ms var(--ease);
+}
+
+.choice--confirmed .choice__text,
+.choice--correct .choice__text {
+  color: var(--green);
+}
+
+/* The index bubble carries the solid green, which is small enough not to
+   shout and turns the row visibly "ours" at a glance. */
+.choice--confirmed .choice__index,
+.choice--correct .choice__index {
+  background: var(--green);
+  color: #ffffff;
+}
+
+.choice--confirmed .choice__mark,
+.choice--correct .choice__mark {
+  color: var(--green);
+}
+
+/* On the dark canvas those small elements need the ink flipped. */
+:root[data-theme="dark"] .choice--confirmed .choice__index,
+:root[data-theme="dark"] .choice--correct .choice__index {
+  color: #0b1a14;
+}
+
+/* On the dark canvas `--green-soft` is almost the surface colour, so the light
+   treatment would disappear. A tint mixed from the accent keeps it visible
+   without going back to the heavy slab. */
+:root[data-theme="dark"] .choice--confirmed,
+:root[data-theme="dark"] .choice--correct {
+  background: color-mix(in srgb, var(--green) 22%, var(--surface));
+}
+
+/* ------------------------------------------------- one material, no seams
+ *
+ * The sidebar was a raised surface and the content area the canvas, so two
+ * neighbouring panels sat 8% apart in lightness and read as a colour band down
+ * the window. Neumorphism wants a single material: everything floats on one
+ * background, and only shadows say what is raised.
+ */
+.sidebar {
+  background: transparent;
+  border-right: none;
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .sidebar {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* The side panel was filled with the canvas colour, which made a grey block
+   inside a white card — a colour difference rather than a pressed area. The
+   inset shadow alone is enough to sink it. */
+.plan__side {
+  background: var(--surface);
+  box-shadow: var(--shadow-sunken-sm);
+}
+
+:root[data-theme="dark"] .plan__side {
+  background: var(--surface);
+}
+
+/* The page header is a label, not a panel. Filled with the surface colour it
+   became a full-width white band with square corners sitting a few pixels
+   above rounded cards — the one hard edge on the page. */
+.topbar {
+  background: transparent;
+  border-bottom: none;
+  padding: 20px 32px 10px;
+}
+
+/* Six-pixel corners belonged to the old hard-edged style; on the soft surfaces
+   they looked cut out rather than milled. */
+.mode-pill {
+  border-radius: var(--radius-sm);
+}
+
+.mode-pill--active {
+  border-radius: var(--radius-sm);
+}
+
+/* The date in the chrome: quiet, right-aligned, tabular so it does not wobble
+   as the numbers change width. */
+.topbar__date {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* The due count is a control now, so it needs a target that looks clickable
+   without turning into a second primary button. */
+.plan__due--action {
+  padding: 2px 8px;
+  margin: -2px -8px -2px 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.plan__due--action:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* It has to look like the action it is: a tinted pill, not grey text that
+   happens to respond to clicks. */
+.plan__due--action {
+  background: var(--blue-soft);
+  color: var(--blue);
+}

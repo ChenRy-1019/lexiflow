@@ -286,6 +286,10 @@ mod tests {
     fn temp_dir(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("lexiflow-audio-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
+        // The cache writes into this directory without creating it, so without
+        // this the tests only passed when a previous run happened to leave the
+        // directory behind.
+        std::fs::create_dir_all(&path).unwrap();
         path
     }
 

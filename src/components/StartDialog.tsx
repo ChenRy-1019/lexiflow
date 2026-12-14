@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { BookWithStats } from "../lib/api";
 import { fetchSetting, saveSetting } from "../lib/api";
-import type { StudyMode, StudyScope } from "../lib/types";
+import type { StudyMethod, StudyMode, StudyScope } from "../lib/types";
 
 /** The bounds a custom session size must fall within. */
 const MIN_SIZE = 1;
@@ -15,11 +15,16 @@ const MIN_SIZE = 1;
  */
 const FALLBACK_MAX_SIZE = 100_000;
 
-/** The three practice modes. */
-const MODES: Array<{ id: StudyMode; label: string; hint: string }> = [
+/** The practice methods: four question types plus a rotating plan. */
+const MODES: Array<{ id: StudyMethod; label: string; hint: string }> = [
   { id: "spelling", label: "拼写", hint: "看释义写英文" },
   { id: "choice", label: "选择", hint: "选出正确释义" },
   { id: "dictation", label: "听写", hint: "听发音写单词" },
+  { id: "cloze", label: "填空", hint: "看例句填单词；没有例句的词改用释义拼写" },
+  // A plan, not a question type. It sits in the same row so the learner can
+  // see it and choose it deliberately instead of having modes change under
+  // them.
+  { id: "rotate", label: "轮换", hint: "四种题型交替出现" },
 ];
 
 /** The three ways a session can be drawn. */
@@ -44,7 +49,10 @@ function sizeOptions(goal: number): number[] {
 /** What the learner settled on. */
 export interface StartChoice {
   bookId: string;
+  /** The concrete question type the session starts with. */
   mode: StudyMode;
+  /** Whether the session cycles through the modes. */
+  rotate: boolean;
   scope: StudyScope;
   limit: number;
 }
@@ -53,8 +61,8 @@ interface StartDialogProps {
   books: BookWithStats[];
   /** The learner's daily goal, offered as the first quick-pick size. */
   dailyGoal?: number;
-  /** The mode pre-selected when the dialog opens. */
-  defaultMode: StudyMode;
+  /** The method pre-selected when the dialog opens. */
+  defaultMethod: StudyMethod;
   /** The scope pre-selected when the dialog opens. */
   defaultScope: StudyScope;
   onCancel: () => void;
@@ -72,13 +80,13 @@ interface StartDialogProps {
 export default function StartDialog({
   books,
   dailyGoal = 20,
-  defaultMode,
+  defaultMethod,
   defaultScope,
   onCancel,
   onStart,
 }: StartDialogProps) {
   const [bookId, setBookId] = useState("");
-  const [mode, setMode] = useState<StudyMode>(defaultMode);
+  const [method, setMethod] = useState<StudyMethod>(defaultMethod);
   const [scope, setScope] = useState<StudyScope>(defaultScope);
   const [limit, setLimit] = useState(dailyGoal);
   const [custom, setCustom] = useState(false);
@@ -98,8 +106,10 @@ export default function StartDialog({
       if (savedBook && books.some((book) => book.id === savedBook)) {
         setBookId(savedBook);
       }
-      if (savedMode === "spelling" || savedMode === "choice" || savedMode === "dictation") {
-        setMode(savedMode);
+      // Validated against the list of modes rather than a chain of comparisons,
+      // so adding a mode here cannot leave the saved value unreachable.
+      if (savedMode && MODES.some((known) => known.id === savedMode)) {
+        setMethod(savedMode as StudyMethod);
       }
       if (savedScope === "mix" || savedScope === "new" || savedScope === "review") {
         setScope(savedScope);
@@ -162,10 +172,18 @@ export default function StartDialog({
   const confirm = () => {
     // Remember the choice, so the next session opens with the same settings.
     void saveSetting("lastBookId", bookId);
-    void saveSetting("lastMode", mode);
+    void saveSetting("lastMode", method);
     void saveSetting("lastScope", scope);
     void saveSetting("lastLimit", String(limit));
-    onStart({ bookId, mode, scope, limit });
+    // `rotate` is a plan, everything else is a question type the session starts
+    // with. Spelling is the natural first question when rotating.
+    onStart({
+      bookId,
+      mode: method === "rotate" ? "spelling" : method,
+      rotate: method === "rotate",
+      scope,
+      limit,
+    });
   };
 
   return (
@@ -228,14 +246,17 @@ export default function StartDialog({
                   <button
                     key={item.id}
                     type="button"
-                    className={`segmented__item ${mode === item.id ? "segmented__item--active" : ""}`}
-                    onClick={() => setMode(item.id)}
+                    className={`segmented__item ${method === item.id ? "segmented__item--active" : ""}`}
+                    onClick={() => setMethod(item.id)}
                     title={item.hint}
                   >
                     {item.label}
                   </button>
                 ))}
               </div>
+              <p className="start-dialog__hint">
+                {MODES.find((item) => item.id === method)?.hint}
+              </p>
             </section>
 
             <section className="start-dialog__section">

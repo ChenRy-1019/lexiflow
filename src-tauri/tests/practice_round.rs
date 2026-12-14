@@ -144,18 +144,20 @@ fn a_learner_can_work_through_an_imported_book() {
 }
 
 #[test]
-fn mastery_is_reached_after_two_correct_reviews_of_an_imported_word() {
+fn two_correct_reviews_alone_do_not_master_an_imported_word() {
     let dir = tempdir::TempDir::new("lexiflow-round").unwrap();
     let mut db = Db::open(dir.path().join("test.db")).unwrap();
     let (_, ids) = import(&mut db);
 
     let now = 1_700_000_000_000;
     rate(&db, &ids[0], "abandon", true, now);
-    // Not mastered after one correct answer.
     assert!(!db.all_cards().unwrap()[&ids[0]].mastered);
 
+    // The card still reports no stability, so the word is not held well enough
+    // to count as mastered no matter how many times it was answered.
     rate(&db, &ids[0], "abandon", true, now + 1000);
-    assert!(db.all_cards().unwrap()[&ids[0]].mastered);
+    assert!(!db.all_cards().unwrap()[&ids[0]].mastered);
+    assert_eq!(db.all_cards().unwrap()[&ids[0]].correct_count, 2);
 }
 
 #[test]

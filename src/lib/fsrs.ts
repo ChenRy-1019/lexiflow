@@ -14,8 +14,43 @@ import { createEmptyCard, fsrs, generatorParameters, type Card, type Grade } fro
 
 import type { FsrsCard, Rating } from "./types";
 
-/** How many successful reviews a word needs before it counts as mastered. */
-export const MASTERY_THRESHOLD = 2;
+/**
+ * Stability, in days, at which a word counts as mastered.
+ *
+ * This used to be "two correct answers", which is far too optimistic: two
+ * well-spaced reviews only lift stability to roughly 10-15 days, so a word
+ * marked mastered at that point drops to about 85% retention after a month of
+ * not seeing it and 74% after three. Stability is the quantity FSRS actually
+ * models, so it is the honest thing to threshold on.
+ *
+ * Mastery is a badge, not a stop: mastered words are reviewed less often, they
+ * are not removed from the schedule.
+ */
+export const MASTERY_STABILITY_DAYS = 30;
+
+/**
+ * The hour, in local time, that starts a new study day.
+ *
+ * `ts-fsrs` measures elapsed time in *UTC* calendar days. For a learner in
+ * Beijing that means a review at 01:00 and one at 20:00 on the same local day
+ * fall on different UTC dates, and FSRS counts a whole extra day of forgetting
+ * that never happened. Shifting every timestamp by the local offset plus a
+ * four-hour hand-over puts the day boundary at 4am local, which is the same
+ * convention Anki uses — late-night study belongs to the day that just ended.
+ */
+export const STUDY_DAY_START_HOUR = 4;
+
+/**
+ * How far to shift a timestamp so its UTC calendar day equals its local study
+ * day.
+ *
+ * Positive east of UTC. Only the day boundary matters, so the hour-level error
+ * introduced by a DST change inside the interval does not matter here.
+ */
+export function studyDayShift(at: number = Date.now()): number {
+  const localOffsetMs = -new Date(at).getTimezoneOffset() * 60_000;
+  return localOffsetMs - STUDY_DAY_START_HOUR * 3_600_000;
+}
 
 /**
  * FSRS parameters tuned for language learners.
@@ -23,12 +58,19 @@ export const MASTERY_THRESHOLD = 2;
  * The request retention is slightly above the library default: a learner
  * needs to *see* a word again before they can honestly claim to have learnt
  * it, so a 90% target would let words drift away too quickly.
+ *
+ * Learning steps are a single ten-minute step. The library default is
+ * `1m 10m`, which asks for three passes on a word's first day; the second pass
+ * adds almost nothing to long-term retention (repeating a card within a day is
+ * massed practice, not spacing) and roughly a third of the first-day workload.
  */
 const PARAMETERS = generatorParameters({
   enable_fuzz: true,
   enable_short_term: true,
   maximum_interval: 36500,
   request_retention: 0.9,
+  learning_steps: ["10m"],
+  relearning_steps: ["10m"],
 });
 
 let scheduler: ReturnType<typeof fsrs> | null = null;
@@ -49,33 +91,44 @@ export function now(): number {
  * Convert a library card into the flat shape stored in SQLite.
  *
  * Dates become epoch milliseconds so the value survives a JSON round trip
- * without any serialisation plugin.
+ * without any serialisation plugin. `shift` converts the scheduler's study
+ * clock back to wall-clock time; pass the same shift that was used on the way
+ * in.
  */
-export function toCard(card: Card): FsrsCard {
+export function toCard(card: Card, shift = 0): FsrsCard {
   return {
-    due: card.due.getTime(),
+    due: card.due.getTime() - shift,
     stability: card.stability,
     difficulty: card.difficulty,
-    lastReview: card.last_review ? card.last_review.getTime() : 0,
+    lastReview: card.last_review ? card.last_review.getTime() - shift : 0,
     scheduledDays: card.scheduled_days,
     reps: card.reps,
     lapses: card.lapses,
+    state: card.state,
+    learningSteps: card.learning_steps,
   };
 }
 
-/** Rebuild a library card from the stored shape. */
-export function fromCard(card: FsrsCard): Card {
+/**
+ * Rebuild a library card from the stored shape.
+ *
+ * `state` and `learning_steps` must be restored as they were: hard-coding a
+ * review state here turned every learning card into a review card on its
+ * second visit, which made the short-term scheduler unreachable and skipped
+ * the remaining learning steps.
+ */
+export function fromCard(card: FsrsCard, shift = 0): Card {
   return {
-    due: new Date(card.due),
+    due: new Date(card.due + shift),
     stability: card.stability,
     difficulty: card.difficulty,
     elapsed_days: 0,
     scheduled_days: card.scheduledDays,
-    learning_steps: 0,
+    learning_steps: card.learningSteps ?? 0,
     reps: card.reps,
     lapses: card.lapses,
-    state: 2,
-    last_review: card.lastReview ? new Date(card.lastReview) : undefined,
+    state: card.state ?? 2,
+    last_review: card.lastReview ? new Date(card.lastReview + shift) : undefined,
   } as Card;
 }
 
@@ -91,9 +144,14 @@ export function review(
   reviewedAt: number = now(),
 ): { card: FsrsCard; log: unknown; state: number } {
   const s = getScheduler();
-  const input = card ? fromCard(card) : createEmptyCard(new Date(reviewedAt));
-  const result = s.next(input, new Date(reviewedAt), rating as Grade);
-  return { card: toCard(result.card), log: result.log, state: result.card.state };
+  const shift = studyDayShift(reviewedAt);
+  const input = card ? fromCard(card, shift) : createEmptyCard(new Date(reviewedAt + shift));
+  const result = s.next(input, new Date(reviewedAt + shift), rating as Grade);
+  return {
+    card: toCard(result.card, shift),
+    log: result.log,
+    state: result.card.state,
+  };
 }
 
 /**
@@ -105,13 +163,16 @@ export function previewIntervals(
   reviewedAt: number = now(),
 ): Record<Rating, number> {
   const s = getScheduler();
-  const input = card ? fromCard(card) : createEmptyCard(new Date(reviewedAt));
-  const preview = s.repeat(input, new Date(reviewedAt));
+  const shift = studyDayShift(reviewedAt);
+  const input = card
+    ? fromCard(card, shift)
+    : createEmptyCard(new Date(reviewedAt + shift));
+  const preview = s.repeat(input, new Date(reviewedAt + shift));
 
   const labels = { 1: 0, 2: 0, 3: 0, 4: 0 } as Record<Rating, number>;
   for (const entry of preview) {
     const rating = entry.log.rating as Rating;
-    labels[rating] = (entry.card.due.getTime() - reviewedAt) / 86_400_000;
+    labels[rating] = (entry.card.due.getTime() - shift - reviewedAt) / 86_400_000;
   }
   return labels;
 }
@@ -141,16 +202,20 @@ export function formatInterval(days: number): string {
  */
 export function retrievability(card: FsrsCard, at: number = now()): number {
   const s = getScheduler();
-  const value = s.get_retrievability(fromCard(card), new Date(at), false);
+  const shift = studyDayShift(at);
+  const value = s.get_retrievability(fromCard(card, shift), new Date(at + shift), false);
   return Math.max(0, Math.min(1, value));
 }
 
 /**
  * Decide whether a word counts as mastered.
  *
- * Mastery requires two independent successful reviews — a single lucky guess
- * is not enough, and neither is showing the answer.
+ * Mastery is a function of how well the word is held in memory, not of how
+ * many times the learner happened to answer it. Two quick answers a day apart
+ * can leave stability at three days; thirty days of stability means the word
+ * will still be there in a month.
  */
-export function isMastered(correctCount: number): boolean {
-  return correctCount >= MASTERY_THRESHOLD;
+export function isMastered(card: FsrsCard | null): boolean {
+  if (!card) return false;
+  return (card.stability ?? 0) >= MASTERY_STABILITY_DAYS;
 }
